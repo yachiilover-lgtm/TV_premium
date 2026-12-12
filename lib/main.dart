@@ -1,15 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:video_player/video_player.dart';
 
 void main() {
-  runApp(const TVPremium());
+  runApp(const TVPremiumApp());
 }
 
-const bg = Color(0xFF080F20);
-const panel = Color(0xFF111D33);
-const blue = Color(0xFF168BFF);
+const Color bgColor = Color(0xFF080D1A);
+const Color cardColor = Color(0xFF141E32);
+const Color accentColor = Color(0xFF1688FF);
 
-class TVPremium extends StatelessWidget {
-  const TVPremium({super.key});
+class TVPremiumApp extends StatelessWidget {
+  const TVPremiumApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -18,787 +20,534 @@ class TVPremium extends StatelessWidget {
       title: 'TV PREMIUM',
       theme: ThemeData(
         brightness: Brightness.dark,
-        scaffoldBackgroundColor: bg,
+        scaffoldBackgroundColor: bgColor,
         colorScheme: ColorScheme.fromSeed(
-          seedColor: blue,
+          seedColor: accentColor,
           brightness: Brightness.dark,
         ),
         useMaterial3: true,
       ),
-      home: const MainScreen(),
+      home: const HomePage(),
     );
   }
 }
 
-class MainScreen extends StatefulWidget {
-  const MainScreen({super.key});
+class Channel {
+  final String name;
+  final String url;
+  final String logo;
+  final String group;
 
-  @override
-  State<MainScreen> createState() => _MainScreenState();
+  Channel({
+    required this.name,
+    required this.url,
+    this.logo = '',
+    this.group = 'Other',
+  });
 }
 
-class _MainScreenState extends State<MainScreen> {
-  int selected = 0;
-  String search = '';
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
 
-  final menus = [
-    'Home',
-    'Live TV',
-    'Movies',
-    'Series',
-    'Favorites',
-    'Settings',
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  int selectedTab = 0;
+
+  bool loading = false;
+  String error = '';
+
+  List<Channel> channels = [];
+  List<Channel> favorites = [];
+
+  final TextEditingController searchController =
+      TextEditingController();
+
+  final List<Map<String, String>> playlists = [
+    {
+      'name': 'Morocco',
+      'url': 'https://iptv-org.github.io/iptv/countries/ma.m3u',
+    },
+    {
+      'name': 'All Channels',
+      'url': 'https://iptv-org.github.io/iptv/index.m3u',
+    },
+    {
+      'name': 'Sports',
+      'url': 'https://iptv-org.github.io/iptv/categories/sports.m3u',
+    },
   ];
 
-  final icons = [
-    Icons.home_rounded,
-    Icons.live_tv_rounded,
-    Icons.movie_rounded,
-    Icons.video_library_rounded,
-    Icons.favorite_rounded,
-    Icons.settings_rounded,
-  ];
+  @override
+  void initState() {
+    super.initState();
+    loadPlaylist(0);
+  }
 
-  final channels = [
-    ['Demo Channel 1', 'Entertainment'],
-    ['Demo Channel 2', 'Sports'],
-    ['Demo Channel 3', 'News'],
-    ['Demo Channel 4', 'Movies'],
-    ['Demo Channel 5', 'Documentary'],
-    ['Demo Channel 6', 'Music'],
-  ];
+  Future<void> loadPlaylist(int index) async {
+    setState(() {
+      loading = true;
+      error = '';
+      channels = [];
+      selectedTab = index;
+    });
 
-  final movies = [
-    ['ACTION', 'Action Movie'],
-    ['DRAMA', 'The Last Story'],
-    ['SCI-FI', 'Future World'],
-    ['COMEDY', 'Funny Days'],
-    ['THRILLER', 'Dark Mystery'],
-    ['ADVENTURE', 'Wild Journey'],
-  ];
+    try {
+      final response = await http
+          .get(Uri.parse(playlists[index]['url']!))
+          .timeout(const Duration(seconds: 40));
 
-  final series = [
-    ['SERIES 01', 'The Beginning'],
-    ['SERIES 02', 'Hidden Truth'],
-    ['SERIES 03', 'New Generation'],
-    ['SERIES 04', 'The Journey'],
-  ];
+      if (response.statusCode != 200) {
+        throw Exception('Playlist unavailable');
+      }
 
-  final Set<String> favorites = {};
+      final parsed = parseM3U(response.body);
+
+      if (!mounted) return;
+
+      setState(() {
+        channels = parsed;
+        loading = false;
+      });
+
+      if (parsed.isEmpty) {
+        setState(() {
+          error = 'No channels found.';
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        loading = false;
+        error = 'Unable to load channels. Check your internet connection.';
+      });
+    }
+  }
+
+  List<Channel> parseM3U(String content) {
+    final lines = content.split(RegExp(r'\r?\n'));
+    final List<Channel> result = [];
+
+    String name = '';
+    String logo = '';
+    String group = 'Other';
+
+    for (final rawLine in lines) {
+      final line = rawLine.trim();
+
+      if (line.startsWith('#EXTINF')) {
+        final commaIndex = line.lastIndexOf(',');
+
+        name = commaIndex >= 0
+            ? line.substring(commaIndex + 1).trim()
+            : 'Unknown Channel';
+
+        final logoMatch =
+            RegExp(r'tvg-logo="([^"]*)"').firstMatch(line);
+
+        final groupMatch =
+            RegExp(r'group-title="([^"]*)"').firstMatch(line);
+
+        logo = logoMatch?.group(1) ?? '';
+        group = groupMatch?.group(1) ?? 'Other';
+      } else if (line.isNotEmpty &&
+          !line.startsWith('#') &&
+          (line.startsWith('http://') ||
+              line.startsWith('https://'))) {
+        result.add(
+          Channel(
+            name: name.isEmpty ? 'Unknown Channel' : name,
+            url: line,
+            logo: logo,
+            group: group,
+          ),
+        );
+
+        name = '';
+        logo = '';
+        group = 'Other';
+      }
+    }
+
+    return result;
+  }
+
+  List<Channel> get filteredChannels {
+    final query = searchController.text.toLowerCase();
+
+    final source = selectedTab == 3 ? favorites : channels;
+
+    return source.where((channel) {
+      return channel.name.toLowerCase().contains(query) ||
+          channel.group.toLowerCase().contains(query);
+    }).toList();
+  }
+
+  void toggleFavorite(Channel channel) {
+    setState(() {
+      if (favorites.any((c) => c.url == channel.url)) {
+        favorites.removeWhere((c) => c.url == channel.url);
+      } else {
+        favorites.add(channel);
+      }
+    });
+  }
+
+  bool isFavorite(Channel channel) {
+    return favorites.any((c) => c.url == channel.url);
+  }
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final mobile = constraints.maxWidth < 650;
-
-        return Scaffold(
-          body: SafeArea(
-            child: Row(
-              children: [
-                if (!mobile) sidebar(),
-                Expanded(
-                  child: Column(
-                    children: [
-                      topBar(mobile),
-                      Expanded(child: page(mobile)),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          bottomNavigationBar: mobile ? bottomBar() : null,
-        );
-      },
-    );
-  }
-
-  Widget sidebar() {
-    return Container(
-      width: 205,
-      color: const Color(0xFF0C1528),
-      padding: const EdgeInsets.symmetric(
-        horizontal: 14,
-        vertical: 25,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            '▶ TV PREMIUM',
-            style: TextStyle(
-              color: blue,
-              fontSize: 19,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 40),
-          ...List.generate(menus.length, (i) {
-            return menuItem(i);
-          }),
-          const Spacer(),
-          const Text(
-            'PREMIUM EXPERIENCE',
-            style: TextStyle(color: Colors.white38, fontSize: 10),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Version 3.0',
-            style: TextStyle(color: Colors.white54),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget menuItem(int i) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 9),
-      child: Focus(
-        onFocusChange: (value) {
-          if (value) setState(() => selected = i);
-        },
-        child: InkWell(
-          autofocus: i == 0,
-          onTap: () => setState(() => selected = i),
-          borderRadius: BorderRadius.circular(12),
-          child: Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 12,
-              vertical: 14,
-            ),
-            decoration: BoxDecoration(
-              color: selected == i
-                  ? blue.withOpacity(0.85)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Row(
-              children: [
-                Icon(icons[i], size: 21),
-                const SizedBox(width: 12),
-                Text(
-                  menus[i],
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget bottomBar() {
-    return Container(
-      decoration: const BoxDecoration(
-        color: Color(0xFF0C1528),
-        border: Border(top: BorderSide(color: Colors.white10)),
-      ),
-      child: NavigationBar(
-        backgroundColor: const Color(0xFF0C1528),
-        indicatorColor: blue.withOpacity(0.25),
-        selectedIndex: selected,
-        onDestinationSelected: (i) {
-          setState(() {
-            selected = i;
-            search = '';
-          });
-        },
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home),
-            label: 'Home',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.live_tv_outlined),
-            label: 'Live',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.movie_outlined),
-            label: 'Movies',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.video_library_outlined),
-            label: 'Series',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.favorite_outline),
-            label: 'Favorites',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            label: 'Settings',
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget topBar(bool mobile) {
-    return Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: mobile ? 16 : 28,
-        vertical: 16,
-      ),
-      child: Row(
-        children: [
-          if (mobile)
-            const Icon(Icons.play_circle_fill, color: blue, size: 28),
-          if (mobile) const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              mobile ? 'TV PREMIUM' : menus[selected],
-              style: const TextStyle(
-                fontSize: 21,
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: bgColor,
+        title: const Row(
+          children: [
+            Icon(Icons.live_tv, color: accentColor, size: 30),
+            SizedBox(width: 10),
+            Text(
+              'TV PREMIUM',
+              style: TextStyle(
                 fontWeight: FontWeight.bold,
+                letterSpacing: 1.2,
               ),
             ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            onPressed: () {
+              setState(() {
+                searchController.clear();
+              });
+            },
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Refresh',
           ),
-          SizedBox(
-            width: mobile ? 125 : 220,
-            height: 42,
+        ],
+      ),
+
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(14),
             child: TextField(
-              onChanged: (value) {
-                setState(() => search = value);
-              },
-              style: const TextStyle(fontSize: 13),
+              controller: searchController,
+              onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
-                hintText: 'Search...',
-                prefixIcon: const Icon(Icons.search, size: 18),
+                hintText: 'Search channels...',
+                prefixIcon: const Icon(Icons.search),
                 filled: true,
-                fillColor: panel,
-                contentPadding: EdgeInsets.zero,
+                fillColor: cardColor,
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(14),
                   borderSide: BorderSide.none,
                 ),
               ),
             ),
           ),
+
+          SizedBox(
+            height: 52,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              children: [
+                categoryButton('🇲🇦 Morocco', 0),
+                categoryButton('🌍 All Channels', 1),
+                categoryButton('⚽ Sports', 2),
+                categoryButton('❤️ Favorites', 3),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
+          Expanded(
+            child: selectedTab == 3
+                ? buildChannelList(filteredChannels)
+                : loading
+                    ? const Center(
+                        child: CircularProgressIndicator(),
+                      )
+                    : error.isNotEmpty
+                        ? Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.wifi_off,
+                                  size: 55,
+                                  color: Colors.grey,
+                                ),
+                                const SizedBox(height: 15),
+                                Text(error),
+                                const SizedBox(height: 15),
+                                ElevatedButton(
+                                  onPressed: () =>
+                                      loadPlaylist(selectedTab),
+                                  child: const Text('Try Again'),
+                                ),
+                              ],
+                            ),
+                          )
+                        : buildChannelList(filteredChannels),
+          ),
         ],
       ),
     );
   }
 
-  Widget page(bool mobile) {
-    switch (selected) {
-      case 1:
-        return contentPage('Live TV', channels, mobile);
-      case 2:
-        return mediaPage('Movies', movies, mobile);
-      case 3:
-        return mediaPage('Series', series, mobile);
-      case 4:
-        return favoritesPage(mobile);
-      case 5:
-        return settingsPage(mobile);
-      default:
-        return homePage(mobile);
+  Widget categoryButton(String title, int index) {
+    final active = selectedTab == index;
+
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: ElevatedButton(
+        onPressed: () {
+          if (index == 3) {
+            setState(() {
+              selectedTab = 3;
+            });
+          } else {
+            loadPlaylist(index);
+          }
+        },
+        style: ElevatedButton.styleFrom(
+          backgroundColor: active ? accentColor : cardColor,
+          foregroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+        child: Text(title),
+      ),
+    );
+  }
+
+  Widget buildChannelList(List<Channel> list) {
+    if (list.isEmpty) {
+      return const Center(
+        child: Text(
+          'No channels available',
+          style: TextStyle(color: Colors.grey),
+        ),
+      );
     }
-  }
 
-  Widget homePage(bool mobile) {
-    return SingleChildScrollView(
-      padding: EdgeInsets.all(mobile ? 16 : 28),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: double.infinity,
-            height: mobile ? 190 : 230,
-            padding: EdgeInsets.all(mobile ? 20 : 30),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [
-                  Color(0xFF1456A4),
-                  Color(0xFF101B38),
-                ],
-              ),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Text(
-                  'WELCOME TO',
-                  style: TextStyle(
-                    color: Color(0xFF80C5FF),
-                    letterSpacing: 2,
-                    fontSize: 11,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'TV PREMIUM',
-                  style: TextStyle(
-                    fontSize: mobile ? 27 : 36,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                const Text(
-                  'Entertainment Without Limits.',
-                  style: TextStyle(color: Colors.white70),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 28),
-          const Text(
-            'EXPLORE CATEGORIES',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 16),
-          GridView.count(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            crossAxisCount: mobile ? 2 : 3,
-            childAspectRatio: mobile ? 1.5 : 2,
-            mainAxisSpacing: 12,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        int columns = 2;
+
+        if (constraints.maxWidth > 1000) {
+          columns = 5;
+        } else if (constraints.maxWidth > 650) {
+          columns = 4;
+        } else if (constraints.maxWidth > 450) {
+          columns = 3;
+        }
+
+        return GridView.builder(
+          padding: const EdgeInsets.all(12),
+          itemCount: list.length,
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
             crossAxisSpacing: 12,
-            children: [
-              categoryCard('Live TV', Icons.live_tv, 1),
-              categoryCard('Movies', Icons.movie, 2),
-              categoryCard('Series', Icons.video_library, 3),
-              categoryCard('Favorites', Icons.favorite, 4),
-              categoryCard('Settings', Icons.settings, 5),
-              categoryCard('Home', Icons.home, 0),
-            ],
+            mainAxisSpacing: 12,
+            childAspectRatio: 1.15,
           ),
-          const SizedBox(height: 25),
-          const Text(
-            'YOUR ENTERTAINMENT HUB',
-            style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 10),
-          const Text(
-            'Connect your authorized playlist to start watching.',
-            style: TextStyle(color: Colors.white54),
-          ),
-        ],
-      ),
-    );
-  }
+          itemBuilder: (context, index) {
+            final channel = list[index];
 
-  Widget categoryCard(String title, IconData icon, int target) {
-    return InkWell(
-      onTap: () {
-        setState(() {
-          selected = target;
-          search = '';
-        });
-      },
-      borderRadius: BorderRadius.circular(15),
-      child: Container(
-        decoration: BoxDecoration(
-          color: panel,
-          borderRadius: BorderRadius.circular(15),
-          border: Border.all(color: Colors.white10),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, color: blue, size: 27),
-            const SizedBox(height: 9),
-            Text(
-              title,
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget contentPage(
-    String title,
-    List<List<String>> items,
-    bool mobile,
-  ) {
-    final filtered = items.where((item) {
-      return item[0].toLowerCase().contains(search.toLowerCase());
-    }).toList();
-
-    return Padding(
-      padding: EdgeInsets.all(mobile ? 16 : 28),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          pageTitle(title),
-          const SizedBox(height: 18),
-          Expanded(
-            child: filtered.isEmpty
-                ? emptyState('No channels found')
-                : GridView.builder(
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: mobile ? 1 : 3,
-                      crossAxisSpacing: 14,
-                      mainAxisSpacing: 14,
-                      childAspectRatio: mobile ? 2.8 : 2.1,
-                    ),
-                    itemCount: filtered.length,
-                    itemBuilder: (context, i) {
-                      return channelCard(filtered[i]);
-                    },
+            return InkWell(
+              borderRadius: BorderRadius.circular(15),
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => PlayerPage(channel: channel),
                   ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget channelCard(List<String> item) {
-    return Container(
-      decoration: BoxDecoration(
-        color: panel,
-        borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: Colors.white10),
-      ),
-      padding: const EdgeInsets.all(12),
-      child: Row(
-        children: [
-          Container(
-            width: 45,
-            height: 45,
-            decoration: BoxDecoration(
-              color: blue.withOpacity(0.15),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Icon(Icons.live_tv, color: blue),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  item[0],
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                  overflow: TextOverflow.ellipsis,
-                ),
-                Text(
-                  item[1],
-                  style: const TextStyle(color: Colors.white54, fontSize: 12),
-                ),
-                const Text(
-                  'DEMO • No stream',
-                  style: TextStyle(
-                    color: Colors.orangeAccent,
-                    fontSize: 10,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          IconButton(
-            onPressed: () => showMessage('Connect your playlist first.'),
-            icon: const Icon(Icons.play_circle_outline, color: blue),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget mediaPage(
-    String title,
-    List<List<String>> items,
-    bool mobile,
-  ) {
-    final filtered = items.where((item) {
-      return item[1].toLowerCase().contains(search.toLowerCase());
-    }).toList();
-
-    return Padding(
-      padding: EdgeInsets.all(mobile ? 16 : 28),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          pageTitle(title),
-          const SizedBox(height: 18),
-          Expanded(
-            child: filtered.isEmpty
-                ? emptyState('No content found')
-                : GridView.builder(
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: mobile ? 2 : 4,
-                      crossAxisSpacing: 13,
-                      mainAxisSpacing: 15,
-                      childAspectRatio: mobile ? 0.68 : 0.78,
-                    ),
-                    itemCount: filtered.length,
-                    itemBuilder: (context, i) {
-                      return mediaCard(title, filtered[i]);
-                    },
-                  ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget mediaCard(String type, List<String> item) {
-    final isFavorite = favorites.contains(item[1]);
-
-    return InkWell(
-      onTap: () => showMessage('Demo content. Playlist required.'),
-      borderRadius: BorderRadius.circular(15),
-      child: Container(
-        decoration: BoxDecoration(
-          color: panel,
-          borderRadius: BorderRadius.circular(15),
-          border: Border.all(color: Colors.white10),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
+                );
+              },
               child: Container(
-                width: double.infinity,
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      Color(0xFF174A85),
-                      Color(0xFF10182C),
-                    ],
-                  ),
-                  borderRadius: BorderRadius.vertical(
-                    top: Radius.circular(15),
+                decoration: BoxDecoration(
+                  color: cardColor,
+                  borderRadius: BorderRadius.circular(15),
+                  border: Border.all(
+                    color: Colors.white.withOpacity(0.06),
                   ),
                 ),
-                child: Stack(
-                  alignment: Alignment.center,
+                padding: const EdgeInsets.all(10),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(
-                      type == 'Series'
-                          ? Icons.video_library
-                          : Icons.movie_outlined,
-                      size: 55,
-                      color: Colors.white30,
+                    Expanded(
+                      child: channel.logo.isNotEmpty
+                          ? Image.network(
+                              channel.logo,
+                              fit: BoxFit.contain,
+                              errorBuilder: (_, __, ___) =>
+                                  const Icon(
+                                Icons.live_tv,
+                                size: 40,
+                                color: accentColor,
+                              ),
+                            )
+                          : const Icon(
+                              Icons.live_tv,
+                              size: 40,
+                              color: accentColor,
+                            ),
                     ),
-                    Positioned(
-                      top: 8,
-                      left: 8,
-                      child: Container(
-                        padding: const EdgeInsets.all(5),
-                        decoration: BoxDecoration(
-                          color: blue,
-                          borderRadius: BorderRadius.circular(5),
-                        ),
-                        child: Text(
-                          item[0],
-                          style: const TextStyle(
-                            fontSize: 9,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
+                    const SizedBox(height: 8),
+                    Text(
+                      channel.name,
+                      maxLines: 2,
+                      textAlign: TextAlign.center,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                      ),
+                    ),
+                    Text(
+                      channel.group,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.grey,
+                        fontSize: 10,
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => toggleFavorite(channel),
+                      icon: Icon(
+                        isFavorite(channel)
+                            ? Icons.favorite
+                            : Icons.favorite_border,
+                        color: isFavorite(channel)
+                            ? Colors.red
+                            : Colors.white70,
+                        size: 20,
                       ),
                     ),
                   ],
                 ),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 9,
-                vertical: 7,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      item[1],
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    onPressed: () {
-                      setState(() {
-                        if (isFavorite) {
-                          favorites.remove(item[1]);
-                        } else {
-                          favorites.add(item[1]);
-                        }
-                      });
-                    },
-                    icon: Icon(
-                      isFavorite ? Icons.favorite : Icons.favorite_border,
-                      color: isFavorite ? Colors.redAccent : Colors.white54,
-                      size: 18,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
+            );
+          },
+        );
+      },
     );
   }
+}
 
-  Widget favoritesPage(bool mobile) {
-    final all = [...movies, ...series];
-    final filtered = all.where((item) {
-      return favorites.contains(item[1]) &&
-          item[1].toLowerCase().contains(search.toLowerCase());
-    }).toList();
+class PlayerPage extends StatefulWidget {
+  final Channel channel;
 
-    return Padding(
-      padding: EdgeInsets.all(mobile ? 16 : 28),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          pageTitle('Favorites'),
-          const SizedBox(height: 18),
-          Expanded(
-            child: filtered.isEmpty
-                ? emptyState('Your favorites will appear here')
-                : GridView.builder(
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: mobile ? 2 : 4,
-                      crossAxisSpacing: 13,
-                      mainAxisSpacing: 15,
-                      childAspectRatio: mobile ? 0.68 : 0.78,
-                    ),
-                    itemCount: filtered.length,
-                    itemBuilder: (context, i) {
-                      return mediaCard('Favorites', filtered[i]);
-                    },
-                  ),
-          ),
-        ],
-      ),
-    );
+  const PlayerPage({super.key, required this.channel});
+
+  @override
+  State<PlayerPage> createState() => _PlayerPageState();
+}
+
+class _PlayerPageState extends State<PlayerPage> {
+  VideoPlayerController? controller;
+  bool loading = true;
+  String error = '';
+
+  @override
+  void initState() {
+    super.initState();
+    initializePlayer();
   }
 
-  Widget settingsPage(bool mobile) {
-    return SingleChildScrollView(
-      padding: EdgeInsets.all(mobile ? 16 : 28),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          pageTitle('Settings'),
-          const SizedBox(height: 20),
-          settingTile(
-            Icons.playlist_play,
-            'Playlist',
-            'No playlist connected',
-          ),
-          settingTile(
-            Icons.language,
-            'Language',
-            'English',
-          ),
-          settingTile(
-            Icons.high_quality,
-            'Video quality',
-            'Automatic',
-          ),
-          settingTile(
-            Icons.info_outline,
-            'About TV PREMIUM',
-            'Version 3.0',
-          ),
-          const SizedBox(height: 20),
-          ElevatedButton.icon(
-            onPressed: () => showMessage(
-              'Playlist integration will be added next.',
-            ),
-            icon: const Icon(Icons.add),
-            label: const Text('Connect playlist'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: blue,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(
-                horizontal: 20,
-                vertical: 15,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
+  Future<void> initializePlayer() async {
+    try {
+      final video = VideoPlayerController.networkUrl(
+        Uri.parse(widget.channel.url),
+      );
+
+      controller = video;
+
+      await video.initialize();
+
+      if (!mounted) return;
+
+      setState(() {
+        loading = false;
+      });
+
+      await video.play();
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        loading = false;
+        error = 'This channel could not be played.';
+      });
+    }
   }
 
-  Widget settingTile(IconData icon, String title, String subtitle) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(17),
-      decoration: BoxDecoration(
-        color: panel,
-        borderRadius: BorderRadius.circular(13),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, color: blue, size: 25),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  subtitle,
-                  style: const TextStyle(color: Colors.white54),
-                ),
-              ],
-            ),
-          ),
-          const Icon(Icons.chevron_right, color: Colors.white38),
-        ],
-      ),
-    );
+  @override
+  void dispose() {
+    controller?.dispose();
+    super.dispose();
   }
 
-  Widget pageTitle(String title) {
-    return Text(
-      title,
-      style: const TextStyle(
-        fontSize: 23,
-        fontWeight: FontWeight.bold,
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.channel.name),
+        backgroundColor: bgColor,
       ),
-    );
-  }
-
-  Widget emptyState(String message) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Icon(
-            Icons.video_library_outlined,
-            size: 60,
-            color: Colors.white24,
-          ),
-          const SizedBox(height: 14),
-          Text(
-            message,
-            style: const TextStyle(color: Colors.white54),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void showMessage(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: const Color(0xFF17345C),
+      body: Center(
+        child: loading
+            ? const CircularProgressIndicator()
+            : error.isNotEmpty
+                ? Text(error)
+                : controller != null
+                    ? AspectRatio(
+                        aspectRatio:
+                            controller!.value.aspectRatio > 0
+                                ? controller!.value.aspectRatio
+                                : 16 / 9,
+                        child: Stack(
+                          alignment: Alignment.bottomCenter,
+                          children: [
+                            VideoPlayer(controller!),
+                            VideoProgressIndicator(
+                              controller!,
+                              allowScrubbing: true,
+                              padding: const EdgeInsets.all(10),
+                            ),
+                            Center(
+                              child: IconButton(
+                                iconSize: 55,
+                                onPressed: () {
+                                  setState(() {
+                                    controller!.value.isPlaying
+                                        ? controller!.pause()
+                                        : controller!.play();
+                                  });
+                                },
+                                icon: Icon(
+                                  controller!.value.isPlaying
+                                      ? Icons.pause_circle
+                                      : Icons.play_circle,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    : const Text('Player unavailable'),
       ),
     );
   }
