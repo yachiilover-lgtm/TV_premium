@@ -30,6 +30,10 @@ jobs:
       - name: Generate Android files
         run: flutter create --platforms=android --project-name tv_premium .
 
+      - name: Add Internet Permission
+        run: |
+          sed -i '/<application/i\    <uses-permission android:name="android.permission.INTERNET"/>' android/app/src/main/AndroidManifest.xml
+
       - name: Install dependencies
         run: flutter pub get
 
