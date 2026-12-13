@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:video_player/video_player.dart';
 
 void main() {
   runApp(const TVPremium());
@@ -40,6 +42,89 @@ class MainScreen extends StatefulWidget {
 class _MainScreenState extends State<MainScreen> {
   int selected = 0;
   String search = '';
+
+  String liveCategory = 'Morocco';
+  bool loadingChannels = false;
+  String? channelError;
+  List<IPTVChannel> liveChannels = [];
+
+  static const Map<String, String> playlists = {
+    'Morocco': 'https://iptv-org.github.io/iptv/countries/ma.m3u',
+    'Sports': 'https://iptv-org.github.io/iptv/categories/sports.m3u',
+    'International': 'https://iptv-org.github.io/iptv/index.m3u',
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    loadChannels();
+  }
+
+  Future<void> loadChannels() async {
+    setState(() {
+      loadingChannels = true;
+      channelError = null;
+      liveChannels = [];
+    });
+
+    try {
+      final uri = Uri.parse(playlists[liveCategory]!);
+      final response = await http.get(uri).timeout(const Duration(seconds: 45));
+      if (response.statusCode != 200) {
+        throw Exception('Playlist server returned ${response.statusCode}');
+      }
+
+      final parsed = parseM3U(response.body);
+      if (!mounted) return;
+      setState(() {
+        liveChannels = parsed.take(500).toList();
+        loadingChannels = false;
+        if (parsed.isEmpty) {
+          channelError = 'No channels were found in this playlist.';
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        loadingChannels = false;
+        channelError = 'Could not load channels. Check your internet and try again.';
+      });
+    }
+  }
+
+  List<IPTVChannel> parseM3U(String content) {
+    final result = <IPTVChannel>[];
+    String? name;
+    String group = 'Live TV';
+    String? logo;
+
+    for (final rawLine in content.split(RegExp(r'\r?\n'))) {
+      final line = rawLine.trim();
+      if (line.startsWith('#EXTINF')) {
+        final comma = line.lastIndexOf(',');
+        name = comma >= 0 ? line.substring(comma + 1).trim() : 'Unknown channel';
+        final groupMatch = RegExp(r'group-title="([^"]*)"').firstMatch(line);
+        final logoMatch = RegExp(r'tvg-logo="([^"]*)"').firstMatch(line);
+        group = groupMatch?.group(1)?.trim().isNotEmpty == true
+            ? groupMatch!.group(1)!.trim()
+            : 'Live TV';
+        logo = logoMatch?.group(1);
+      } else if (line.isNotEmpty && !line.startsWith('#') && name != null) {
+        if (line.startsWith('http://') || line.startsWith('https://')) {
+          result.add(IPTVChannel(
+            name: name,
+            group: group,
+            url: line,
+            logo: logo,
+          ));
+        }
+        name = null;
+        group = 'Live TV';
+        logo = null;
+      }
+    }
+    return result;
+  }
 
   final menus = [
     'Home',
@@ -126,7 +211,7 @@ class _MainScreenState extends State<MainScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            '▶ TV PREMIUM',
+            '鈻� TV PREMIUM',
             style: TextStyle(
               color: blue,
               fontSize: 19,
@@ -286,7 +371,7 @@ class _MainScreenState extends State<MainScreen> {
   Widget page(bool mobile) {
     switch (selected) {
       case 1:
-        return contentPage('Live TV', channels, mobile);
+        return liveTvPage(mobile);
       case 2:
         return mediaPage('Movies', movies, mobile);
       case 3:
@@ -486,7 +571,7 @@ class _MainScreenState extends State<MainScreen> {
                   style: const TextStyle(color: Colors.white54, fontSize: 12),
                 ),
                 const Text(
-                  'DEMO • No stream',
+                  'DEMO 鈥� No stream',
                   style: TextStyle(
                     color: Colors.orangeAccent,
                     fontSize: 10,
@@ -799,6 +884,156 @@ class _MainScreenState extends State<MainScreen> {
       SnackBar(
         content: Text(message),
         backgroundColor: const Color(0xFF17345C),
+      ),
+    );
+  }
+}
+
+
+class IPTVChannel {
+  final String name;
+  final String group;
+  final String url;
+  final String? logo;
+
+  const IPTVChannel({
+    required this.name,
+    required this.group,
+    required this.url,
+    this.logo,
+  });
+}
+
+class ChannelPlayerPage extends StatefulWidget {
+  final IPTVChannel channel;
+
+  const ChannelPlayerPage({super.key, required this.channel});
+
+  @override
+  State<ChannelPlayerPage> createState() => _ChannelPlayerPageState();
+}
+
+class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
+  VideoPlayerController? controller;
+  String? error;
+  bool loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    initializePlayer();
+  }
+
+  Future<void> initializePlayer() async {
+    setState(() {
+      loading = true;
+      error = null;
+    });
+
+    final oldController = controller;
+    controller = null;
+    await oldController?.dispose();
+
+    try {
+      final next = VideoPlayerController.networkUrl(Uri.parse(widget.channel.url));
+      await next.initialize().timeout(const Duration(seconds: 30));
+      await next.setLooping(true);
+      if (!mounted) {
+        await next.dispose();
+        return;
+      }
+      setState(() {
+        controller = next;
+        loading = false;
+      });
+      await next.play();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        loading = false;
+        error = 'This stream is currently unavailable. Try another channel.';
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final player = controller;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          widget.channel.name,
+          overflow: TextOverflow.ellipsis,
+        ),
+        backgroundColor: const Color(0xFF0C1528),
+      ),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: loading
+              ? const Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircularProgressIndicator(),
+                    SizedBox(height: 14),
+                    Text('Connecting to stream...'),
+                  ],
+                )
+              : error != null
+                  ? Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.error_outline,
+                            size: 52, color: Colors.orangeAccent),
+                        const SizedBox(height: 12),
+                        Text(error!, textAlign: TextAlign.center),
+                        const SizedBox(height: 12),
+                        ElevatedButton.icon(
+                          onPressed: initializePlayer,
+                          icon: const Icon(Icons.refresh),
+                          label: const Text('Retry'),
+                        ),
+                      ],
+                    )
+                  : player != null && player.value.isInitialized
+                      ? Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AspectRatio(
+                              aspectRatio: player.value.aspectRatio > 0
+                                  ? player.value.aspectRatio
+                                  : 16 / 9,
+                              child: VideoPlayer(player),
+                            ),
+                            const SizedBox(height: 16),
+                            IconButton(
+                              iconSize: 48,
+                              onPressed: () {
+                                setState(() {
+                                  if (player.value.isPlaying) {
+                                    player.pause();
+                                  } else {
+                                    player.play();
+                                  }
+                                });
+                              },
+                              icon: Icon(
+                                player.value.isPlaying
+                                    ? Icons.pause_circle
+                                    : Icons.play_circle,
+                                color: blue,
+                              ),
+                            ),
+                          ],
+                        )
+                      : const Text('Player could not be initialized.'),
+        ),
       ),
     );
   }
