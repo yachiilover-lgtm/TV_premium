@@ -76,7 +76,9 @@ class _MainScreenState extends State<MainScreen> {
             final c = IPTVChannel(name: data['name'] as String,
               group: data['group'] as String, url: data['url'] as String,
               logo: data['logo'] as String?);
-            savedChannels[c.url] = c;
+            final updated = openMovies.where((m) => m.name == c.name && c.url.contains('gtv-videos-bucket')).toList();
+            final item = updated.isEmpty ? c : updated.first;
+            savedChannels[item.url] = item;
           } catch (_) {}
         }
       });
@@ -239,18 +241,26 @@ class _MainScreenState extends State<MainScreen> {
     Icons.settings_rounded,
   ];
 
-  static const movieBase = 'https://storage.googleapis.com/gtv-videos-bucket/sample/';
   static const openMovies = [
-    IPTVChannel(name: 'Big Buck Bunny', group: 'Animation', url: '${movieBase}BigBuckBunny.mp4', logo: '${movieBase}images/BigBuckBunny.jpg'),
-    IPTVChannel(name: 'Sintel', group: 'Fantasy', url: '${movieBase}Sintel.mp4', logo: '${movieBase}images/Sintel.jpg'),
-    IPTVChannel(name: 'Tears of Steel', group: 'Sci-Fi', url: '${movieBase}TearsOfSteel.mp4', logo: '${movieBase}images/TearsOfSteel.jpg'),
-    IPTVChannel(name: 'Elephants Dream', group: 'Animation', url: '${movieBase}ElephantsDream.mp4', logo: '${movieBase}images/ElephantsDream.jpg'),
+    IPTVChannel(name: 'Big Buck Bunny', group: 'Comedy', url: 'https://upload.wikimedia.org/wikipedia/commons/transcoded/c/c0/Big_Buck_Bunny_4K.webm/Big_Buck_Bunny_4K.webm.720p.vp9.webm', logo: 'https://upload.wikimedia.org/wikipedia/commons/thumb/c/c0/Big_Buck_Bunny_4K.webm/640px--Big_Buck_Bunny_4K.webm.jpg'),
+    IPTVChannel(name: 'Sintel', group: 'Fantasy', url: 'https://upload.wikimedia.org/wikipedia/commons/transcoded/f/f1/Sintel_movie_4K.webm/Sintel_movie_4K.webm.720p.vp9.webm', logo: 'https://upload.wikimedia.org/wikipedia/commons/thumb/f/f1/Sintel_movie_4K.webm/640px--Sintel_movie_4K.webm.jpg'),
+    IPTVChannel(name: 'Tears of Steel', group: 'Sci-Fi', url: 'https://download.blender.org/demo/movies/ToS/tears_of_steel_720p.mov'),
+    IPTVChannel(name: 'Elephants Dream', group: 'Animation', url: 'https://download.blender.org/ED/elephantsdream-720-h264-st-aac.mov'),
+    IPTVChannel(name: 'Spring', group: 'Fantasy', url: 'https://upload.wikimedia.org/wikipedia/commons/transcoded/a/a5/Spring_-_Blender_Open_Movie.webm/Spring_-_Blender_Open_Movie.webm.720p.vp9.webm', logo: 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/a5/Spring_-_Blender_Open_Movie.webm/640px--Spring_-_Blender_Open_Movie.webm.jpg'),
   ];
   static const movieDescriptions = [
-    'A gentle rabbit faces three mischievous forest animals.',
-    'A young traveler searches for her lost dragon.',
-    'A team confronts a futuristic robotic threat.',
-    'Two characters explore a surreal mechanical world.',
+    'A rabbit defends his peaceful forest.',
+    'A traveler searches for her dragon.',
+    'A futuristic robotic threat.',
+    'A surreal mechanical world.',
+    'A shepherd girl encounters ancient spirits.',
+  ];
+  static const movieLicenses = [
+    '3.0',
+    '3.0',
+    '3.0',
+    '2.5',
+    '4.0',
   ];
   String movieGenre = 'All';
 
@@ -323,7 +333,7 @@ class _MainScreenState extends State<MainScreen> {
           ),
           const SizedBox(height: 8),
           const Text(
-            'Version 4.4',
+            'Version 4.5',
             style: TextStyle(color: Colors.white54),
           ),
         ],
@@ -691,7 +701,7 @@ class _MainScreenState extends State<MainScreen> {
         Row(children: [Expanded(child: pageTitle('Movies')), IconButton(tooltip: 'Reset filters', onPressed: () => navigate(2), icon: const Icon(Icons.refresh))]),
         const Text('Open films by Blender Foundation', style: TextStyle(color: Colors.white54)),
         SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children:
-          ['All', 'Animation', 'Fantasy', 'Sci-Fi'].map((g) => Padding(
+          ['All', 'Animation', 'Comedy', 'Fantasy', 'Sci-Fi'].map((g) => Padding(
             padding: const EdgeInsets.only(right: 8), child: ChoiceChip(label: Text(g),
               selected: movieGenre == g, onSelected: (_) => setState(() => movieGenre = g)))).toList())),
         const SizedBox(height: 12),
@@ -702,8 +712,7 @@ class _MainScreenState extends State<MainScreen> {
             final c = items[i];
             return Material(color: panel, borderRadius: BorderRadius.circular(15), clipBehavior: Clip.antiAlias,
               child: InkWell(onTap: () => showMovie(c), child: Column(children: [
-                Expanded(child: SizedBox(width: double.infinity, child: Image.network(c.logo!, fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => const Icon(Icons.movie, size: 55, color: blue)))),
+                Expanded(child: SizedBox(width: double.infinity, child: movieArtwork(c))),
                 Padding(padding: const EdgeInsets.all(8), child: Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
                 Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                   IconButton(tooltip: 'Play', onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChannelPlayerPage(channel: c, queue: openMovies, onDemand: true))), icon: const Icon(Icons.play_circle, color: blue)),
@@ -715,10 +724,22 @@ class _MainScreenState extends State<MainScreen> {
     );
   }
 
+  Widget movieArtwork(IPTVChannel c) {
+    final fallback = Container(
+      decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF1456A4), panel], begin: Alignment.topLeft, end: Alignment.bottomRight)),
+      child: Center(child: Padding(padding: const EdgeInsets.all(12), child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.movie, size: 36, color: Colors.white70),
+        const SizedBox(height: 8),
+        Text(c.name, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold)),
+      ]))),
+    );
+    return c.logo == null ? fallback : Image.network(c.logo!, fit: BoxFit.cover, errorBuilder: (_, __, ___) => fallback);
+  }
+
   void showMovie(IPTVChannel c) {
     showDialog<void>(context: context, builder: (ctx) => AlertDialog(
       title: Text(c.name),
-      content: Text('${movieDescriptions[openMovies.indexOf(c)]}\n\nBlender Foundation / Blender Institute. Creative Commons Attribution 3.0. Source: Blender Open Movies; video hosted in Google sample bucket.'),
+      content: Text('${movieDescriptions[openMovies.indexOf(c)]}\n\nBlender Foundation / Blender Institute. Creative Commons Attribution ${movieLicenses[openMovies.indexOf(c)]}. Source: https://studio.blender.org/films/\nLicense: https://creativecommons.org/licenses/by/${movieLicenses[openMovies.indexOf(c)]}/'),
       actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
         FilledButton.icon(onPressed: () { Navigator.pop(ctx); Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChannelPlayerPage(channel: c, queue: openMovies, onDemand: true))); }, icon: const Icon(Icons.play_arrow), label: const Text('Play'))],
     ));
@@ -823,7 +844,7 @@ class _MainScreenState extends State<MainScreen> {
           settingTile(
             Icons.info_outline,
             'About TV PREMIUM',
-            'Version 4.4',
+            'Version 4.5',
           ),
           const SizedBox(height: 20),
           ElevatedButton.icon(
@@ -951,7 +972,7 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
   late final List<IPTVChannel> queue;
   late int index;
   IPTVChannel get current => queue[index];
-  bool get vod => widget.onDemand || current.url.toLowerCase().endsWith('.mp4') || current.url.toLowerCase().endsWith('.webm');
+  bool get vod => widget.onDemand || current.url.toLowerCase().endsWith('.mp4') || current.url.toLowerCase().endsWith('.webm') || current.url.toLowerCase().endsWith('.mov');
   @override
   void initState() {
     super.initState();
