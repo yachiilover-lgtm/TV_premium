@@ -49,15 +49,17 @@ class _MainScreenState extends State<MainScreen> {
   final searchController = TextEditingController();
   void navigate(int i) {
     searchController.clear();
-    setState(() { selected = i; search = ''; movieGenre = 'All'; });
+    setState(() { selected = i; search = ''; movieGenre = 'All'; openOnly = false; });
   }
 
-  String liveCategory = 'Morocco';
+  String liveCategory = 'International';
   int _loadRequest = 0;
   Timer? _refreshTimer;
   SharedPreferences? _prefs;
   final Map<String, IPTVChannel> savedChannels = {};
   String? customPlaylist;
+  String tmdbKey = '';
+  bool openOnly = false;
   Map<String, String> get sources => {
     ...playlists,
     if (customPlaylist != null) 'My playlist': customPlaylist!,
@@ -69,6 +71,7 @@ class _MainScreenState extends State<MainScreen> {
       if (!mounted) return;
       setState(() {
         _prefs = prefs;
+        tmdbKey = prefs.getString('tmdbKey') ?? '';
         customPlaylist = prefs.getString('customPlaylist');
         for (final raw in prefs.getStringList('savedChannels') ?? <String>[]) {
           try {
@@ -138,6 +141,11 @@ class _MainScreenState extends State<MainScreen> {
   List<IPTVChannel> liveChannels = [];
 
   static const Map<String, String> playlists = {
+    'Algeria': 'https://iptv-org.github.io/iptv/countries/dz.m3u',
+    'Tunisia': 'https://iptv-org.github.io/iptv/countries/tn.m3u',
+    'Egypt': 'https://iptv-org.github.io/iptv/countries/eg.m3u',
+    'Spain': 'https://iptv-org.github.io/iptv/countries/es.m3u',
+    'UK': 'https://iptv-org.github.io/iptv/countries/uk.m3u',
     'Morocco': 'https://iptv-org.github.io/iptv/countries/ma.m3u',
     'France': 'https://iptv-org.github.io/iptv/countries/fr.m3u',
     'News': 'https://iptv-org.github.io/iptv/categories/news.m3u',
@@ -376,7 +384,7 @@ class _MainScreenState extends State<MainScreen> {
           ),
           const SizedBox(height: 8),
           const Text(
-            'Version 4.6',
+            'Version 4.7',
             style: TextStyle(color: Colors.white54),
           ),
         ],
@@ -516,9 +524,9 @@ class _MainScreenState extends State<MainScreen> {
       case 1:
         return liveTvPage(mobile);
       case 2:
-        return moviesPage(mobile);
+        return catalogPage(mobile, false);
       case 3:
-        return seriesPage(mobile);
+        return catalogPage(mobile, true);
       case 4:
         return favoritesPage(mobile);
       case 5:
@@ -733,6 +741,35 @@ class _MainScreenState extends State<MainScreen> {
     );
   }
 
+  Future<void> configureTmdb() async {
+    String value = tmdbKey;
+    final key = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('TMDB API key'),
+      content: TextFormField(initialValue: value, obscureText: true, onChanged: (v) => value = v,
+        decoration: const InputDecoration(labelText: 'API key (v3)')),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, value.trim()), child: const Text('Save'))],
+    ));
+    if (!mounted || key == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('tmdbKey', key);
+    if (mounted) setState(() => tmdbKey = key);
+  }
+
+  Widget catalogPage(bool mobile, bool tv) {
+    if (openOnly) return Column(children: [
+      TextButton(onPressed: () => setState(() => openOnly = false), child: const Text('Back to TMDB catalogue')),
+      Expanded(child: tv ? seriesPage(mobile) : moviesPage(mobile)),
+    ]);
+    return Column(children: [
+      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        TextButton(onPressed: configureTmdb, child: const Text('TMDB key')),
+        TextButton(onPressed: () => setState(() => openOnly = true), child: const Text('Open films / series')),
+      ]),
+      Expanded(child: TmdbCatalog(key: ValueKey('${tv}_$tmdbKey'), apiKey: tmdbKey, tv: tv, query: search, mobile: mobile)),
+    ]);
+  }
+
   Widget moviesPage(bool mobile) {
     final query = search.trim().toLowerCase();
     final items = openMovies.where((c) =>
@@ -868,6 +905,7 @@ class _MainScreenState extends State<MainScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           pageTitle('Settings'),
+          ListTile(leading: const Icon(Icons.key), title: const Text('TMDB API key'), subtitle: Text(tmdbKey.isEmpty ? 'Not configured' : 'Configured on this device'), onTap: configureTmdb),
           const SizedBox(height: 20),
           settingTile(
             Icons.playlist_play,
@@ -887,7 +925,7 @@ class _MainScreenState extends State<MainScreen> {
           settingTile(
             Icons.info_outline,
             'About TV PREMIUM',
-            'Version 4.6',
+            'Version 4.7',
           ),
           const SizedBox(height: 20),
           ElevatedButton.icon(
@@ -1103,5 +1141,131 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
         ]),
       ])),
     );
+  }
+}
+
+
+class TmdbCatalog extends StatefulWidget {
+  final String apiKey, query;
+  final bool tv, mobile;
+  const TmdbCatalog({super.key, required this.apiKey, required this.query, required this.tv, required this.mobile});
+  @override
+  State<TmdbCatalog> createState() => _TmdbCatalogState();
+}
+class _TmdbCatalogState extends State<TmdbCatalog> {
+  Timer? debounce;
+  int request = 0, page = 1, total = 1;
+  bool busy = false;
+  String? error;
+  int genre = 0;
+  List<Map<String, dynamic>> items = [], genres = [];
+  String get kind => widget.tv ? 'tv' : 'movie';
+  Future<Map<String, dynamic>> getData(String path, [Map<String, String> params = const {}]) async {
+    final uri = Uri.https('api.themoviedb.org', '/3/$path', {'api_key': widget.apiKey, 'language': 'fr-FR', ...params});
+    final r = await http.get(uri).timeout(const Duration(seconds: 20));
+    if (r.statusCode != 200) throw Exception('TMDB HTTP ${r.statusCode}');
+    return jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
+  }
+  @override
+  void initState() { super.initState(); if (widget.apiKey.isNotEmpty) { load(); loadGenres(); } }
+  Future<void> loadGenres() async {
+    try {
+      final data = await getData('genre/$kind/list');
+      if (mounted) setState(() => genres = List<Map<String, dynamic>>.from(data['genres'] as List));
+    } catch (_) {}
+  }
+  @override
+  void didUpdateWidget(covariant TmdbCatalog oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.query != widget.query) {
+      debounce?.cancel(); request++;
+      debounce = Timer(const Duration(milliseconds: 450), () { if (mounted && widget.apiKey.isNotEmpty) load(); });
+    }
+  }
+  @override
+  void dispose() { debounce?.cancel(); request++; super.dispose(); }
+  Future<void> load({bool more = false}) async {
+    final id = ++request;
+    final nextPage = more ? page + 1 : 1;
+    final q = widget.query.trim();
+    setState(() { busy = true; error = null; if (!more) items = []; });
+    try {
+      final path = q.isNotEmpty ? 'search/$kind' : genre != 0 ? 'discover/$kind' : '$kind/popular';
+      final data = await getData(path, {'page': '$nextPage', 'include_adult': 'false', if (q.isNotEmpty) 'query': q, if (q.isEmpty && genre != 0) 'with_genres': '$genre'});
+      final rows = List<Map<String, dynamic>>.from(data['results'] as List);
+      if (!mounted || id != request) return;
+      setState(() { items.addAll(rows); page = nextPage; total = (data['total_pages'] as num?)?.toInt() ?? 1; busy = false; });
+    } catch (_) {
+      if (mounted && id == request) setState(() { busy = false; error = 'TMDB unavailable. Check API key and connection.'; });
+    }
+  }
+  String title(Map<String, dynamic> m) => (m['title'] ?? m['name'] ?? 'Unknown').toString();
+  Future<void> details(Map<String, dynamic> m) async {
+    final id = m['id'];
+    if (id is! int) return;
+    await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+      title: Text(title(m)),
+      content: SizedBox(width: 480, child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text((m['overview'] ?? '').toString()),
+        Text('Rating: ${m['vote_average']} • ${m['release_date'] ?? m['first_air_date'] ?? ''}'),
+        const SizedBox(height: 12),
+        FutureBuilder<Map<String, dynamic>>(future: getData('$kind/$id'), builder: (_, snap) {
+          if (snap.hasError) return const Text('Details unavailable');
+          if (!snap.hasData) return const LinearProgressIndicator();
+          final d = snap.data!;
+          final seasons = d['seasons'];
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (seasons is List) ...seasons.whereType<Map<String, dynamic>>().map((season) => ExpansionTile(
+              title: Text('${season['name']} (${season['episode_count']} episodes)'),
+              children: [TextButton(onPressed: () => episodes(id, season['season_number']), child: const Text('View episodes'))],
+            )),
+          ]);
+        }),
+        const SizedBox(height: 12), const Text('Where to watch in Morocco (JustWatch)'),
+        FutureBuilder<Map<String, dynamic>>(future: getData('$kind/$id/watch/providers'), builder: (_, snap) {
+          if (snap.hasError) return const Text('Providers unavailable');
+          if (!snap.hasData) return const LinearProgressIndicator();
+          final region = (snap.data!['results'] as Map?)?['MA'];
+          if (region is! Map) return const Text('No provider listed for Morocco.');
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            for (final type in ['free', 'ads', 'flatrate', 'rent', 'buy'])
+              if (region[type] is List) Text('$type: ${(region[type] as List).map((p) => p['provider_name']).join(', ')}'),
+            if (region['link'] is String) SelectableText(region['link'] as String),
+          ]);
+        }),
+        const Text('Catalogue only. TMDB does not provide full video streams.'),
+      ]))), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+    ));
+  }
+  void episodes(int id, dynamic season) {
+    showDialog<void>(context: context, builder: (ctx) => AlertDialog(title: Text('Season $season'),
+      content: SizedBox(width: 480, child: FutureBuilder<Map<String, dynamic>>(future: getData('tv/$id/season/$season'), builder: (_, snap) {
+        if (snap.hasError) return const Text('Episodes unavailable');
+        if (!snap.hasData) return const LinearProgressIndicator();
+        final rows = snap.data!['episodes'] as List? ?? [];
+        return SingleChildScrollView(child: Column(children: rows.map((e) => ListTile(title: Text('${e['episode_number']}. ${e['name']}'), subtitle: Text((e['overview'] ?? '').toString()))).toList()));
+      })), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))]));
+  }
+  @override
+  Widget build(BuildContext context) {
+    if (widget.apiKey.isEmpty) return const Center(child: Text('Enter your TMDB API key above.'));
+    return Column(children: [
+      const Text('This product uses the TMDB API but is not endorsed or certified by TMDB.', textAlign: TextAlign.center, style: TextStyle(fontSize: 10)),
+      if (widget.query.trim().isEmpty) SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+        ChoiceChip(label: const Text('All'), selected: genre == 0, onSelected: (_) { genre = 0; load(); }),
+        ...genres.map((g) => ChoiceChip(label: Text('${g['name']}'), selected: genre == g['id'], onSelected: (_) { genre = g['id'] as int; load(); })),
+      ])),
+      if (busy) const LinearProgressIndicator(),
+      if (error != null) TextButton(onPressed: () => load(), child: Text('$error Retry')),
+      Expanded(child: GridView.builder(padding: const EdgeInsets.all(12), gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: widget.mobile ? 2 : 4, mainAxisExtent: 245, crossAxisSpacing: 12, mainAxisSpacing: 12), itemCount: items.length, itemBuilder: (_, i) {
+        final m = items[i]; final poster = m['poster_path'];
+        return Material(color: panel, borderRadius: BorderRadius.circular(12), clipBehavior: Clip.antiAlias, child: InkWell(onTap: () => details(m), child: Column(children: [
+          Expanded(child: SizedBox(width: double.infinity, child: poster is String ? Image.network('https://image.tmdb.org/t/p/w500$poster', fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.movie)) : const Icon(Icons.movie))),
+          Padding(padding: const EdgeInsets.all(8), child: Text(title(m), maxLines: 2, overflow: TextOverflow.ellipsis)),
+          const Text('Details / Where to watch', style: TextStyle(color: blue, fontSize: 11)),
+        ])));
+      })),
+      if (!busy && page < total && page < 500) TextButton(onPressed: () => load(more: true), child: const Text('Load more')),
+    ]);
   }
 }
