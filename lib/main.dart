@@ -231,14 +231,20 @@ class _MainScreenState extends State<MainScreen> {
     Icons.settings_rounded,
   ];
 
-  final movies = [
-    ['ACTION', 'Action Movie'],
-    ['DRAMA', 'The Last Story'],
-    ['SCI-FI', 'Future World'],
-    ['COMEDY', 'Funny Days'],
-    ['THRILLER', 'Dark Mystery'],
-    ['ADVENTURE', 'Wild Journey'],
+  static const movieBase = 'https://storage.googleapis.com/gtv-videos-bucket/sample/';
+  static const openMovies = [
+    IPTVChannel(name: 'Big Buck Bunny', group: 'Animation', url: '${movieBase}BigBuckBunny.mp4', logo: '${movieBase}images/BigBuckBunny.jpg'),
+    IPTVChannel(name: 'Sintel', group: 'Fantasy', url: '${movieBase}Sintel.mp4', logo: '${movieBase}images/Sintel.jpg'),
+    IPTVChannel(name: 'Tears of Steel', group: 'Sci-Fi', url: '${movieBase}TearsOfSteel.mp4', logo: '${movieBase}images/TearsOfSteel.jpg'),
+    IPTVChannel(name: 'Elephants Dream', group: 'Animation', url: '${movieBase}ElephantsDream.mp4', logo: '${movieBase}images/ElephantsDream.jpg'),
   ];
+  static const movieDescriptions = [
+    'A gentle rabbit faces three mischievous forest animals.',
+    'A young traveler searches for her lost dragon.',
+    'A team confronts a futuristic robotic threat.',
+    'Two characters explore a surreal mechanical world.',
+  ];
+  String movieGenre = 'All';
 
   final series = [
     ['SERIES 01', 'The Beginning'],
@@ -307,7 +313,7 @@ class _MainScreenState extends State<MainScreen> {
           ),
           const SizedBox(height: 8),
           const Text(
-            'Version 4.1',
+            'Version 4.2',
             style: TextStyle(color: Colors.white54),
           ),
         ],
@@ -451,7 +457,7 @@ class _MainScreenState extends State<MainScreen> {
       case 1:
         return liveTvPage(mobile);
       case 2:
-        return mediaPage('Movies', movies, mobile);
+        return moviesPage(mobile);
       case 3:
         return mediaPage('Series', series, mobile);
       case 4:
@@ -671,6 +677,50 @@ class _MainScreenState extends State<MainScreen> {
     );
   }
 
+  Widget moviesPage(bool mobile) {
+    final query = search.trim().toLowerCase();
+    final items = openMovies.where((c) =>
+      (movieGenre == 'All' || c.group == movieGenre) &&
+      (c.name.toLowerCase().contains(query) || c.group.toLowerCase().contains(query))).toList();
+    return Padding(
+      padding: EdgeInsets.all(mobile ? 16 : 28),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        pageTitle('Movies'),
+        const Text('Open films by Blender Foundation', style: TextStyle(color: Colors.white54)),
+        SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children:
+          ['All', 'Animation', 'Fantasy', 'Sci-Fi'].map((g) => Padding(
+            padding: const EdgeInsets.only(right: 8), child: ChoiceChip(label: Text(g),
+              selected: movieGenre == g, onSelected: (_) => setState(() => movieGenre = g)))).toList())),
+        const SizedBox(height: 12),
+        Expanded(child: items.isEmpty ? emptyState('No movies found') : GridView.builder(
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: mobile ? 2 : 4,
+            crossAxisSpacing: 12, mainAxisSpacing: 12, mainAxisExtent: 220),
+          itemCount: items.length, itemBuilder: (_, i) {
+            final c = items[i];
+            return Material(color: panel, borderRadius: BorderRadius.circular(15), clipBehavior: Clip.antiAlias,
+              child: InkWell(onTap: () => showMovie(c), child: Column(children: [
+                Expanded(child: SizedBox(width: double.infinity, child: Image.network(c.logo!, fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => const Icon(Icons.movie, size: 55, color: blue)))),
+                Padding(padding: const EdgeInsets.all(8), child: Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  IconButton(tooltip: 'Play', onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChannelPlayerPage(channel: c))), icon: const Icon(Icons.play_circle, color: blue)),
+                  IconButton(tooltip: 'Favorite', onPressed: () => toggleChannel(c), icon: Icon(savedChannels.containsKey(c.url) ? Icons.favorite : Icons.favorite_border, color: Colors.redAccent)),
+                ]),
+              ])));
+          })),
+      ]),
+    );
+  }
+
+  void showMovie(IPTVChannel c) {
+    showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+      title: Text(c.name),
+      content: Text('${movieDescriptions[openMovies.indexOf(c)]}\n\nBlender Foundation / Blender Institute. Creative Commons Attribution 3.0. Source: Blender Open Movies; video hosted in Google sample bucket.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+        FilledButton.icon(onPressed: () { Navigator.pop(ctx); Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChannelPlayerPage(channel: c))); }, icon: const Icon(Icons.play_arrow), label: const Text('Play'))],
+    ));
+  }
+
   Widget mediaPage(
     String title,
     List<List<String>> items,
@@ -818,8 +868,8 @@ class _MainScreenState extends State<MainScreen> {
       c.name.toLowerCase().contains(search.toLowerCase())).toList();
     return Padding(padding: EdgeInsets.all(mobile ? 16 : 28), child: Column(
       crossAxisAlignment: CrossAxisAlignment.start, children: [
-        pageTitle('Favorite channels'), const SizedBox(height: 18),
-        Expanded(child: filtered.isEmpty ? emptyState('Your favorite channels will appear here') :
+        pageTitle('Favorites'), const SizedBox(height: 18),
+        Expanded(child: filtered.isEmpty ? emptyState('Your favorite channels and movies will appear here') :
           GridView.builder(gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: mobile ? 1 : 2, mainAxisExtent: 90,
             crossAxisSpacing: 14, mainAxisSpacing: 14), itemCount: filtered.length,
@@ -854,7 +904,7 @@ class _MainScreenState extends State<MainScreen> {
           settingTile(
             Icons.info_outline,
             'About TV PREMIUM',
-            'Version 4.1',
+            'Version 4.2',
           ),
           const SizedBox(height: 20),
           ElevatedButton.icon(
