@@ -246,14 +246,16 @@ class _MainScreenState extends State<MainScreen> {
   ];
   String movieGenre = 'All';
 
-  final series = [
-    ['SERIES 01', 'The Beginning'],
-    ['SERIES 02', 'Hidden Truth'],
-    ['SERIES 03', 'New Generation'],
-    ['SERIES 04', 'The Journey'],
-  ];
-
-  final Set<String> favorites = {};
+  static const seriesPoster = 'https://morevnaproject.org/wp-content/uploads/2022/05/2015-12-29_landscape-cover-for-the-website-1024x639.png';
+  static const episodeTitles = <int, String>{
+    3: 'The Secret Ingredients', 4: 'Stroke of Genius',
+    5: 'Special holiday episode', 6: 'The Potion Contest',
+  };
+  static const playableEpisode = IPTVChannel(
+    name: 'Pepper & Carrot - Episode 6: The Potion Contest',
+    group: 'Series / Animation',
+    url: 'https://upload.wikimedia.org/wikipedia/commons/7/79/Morevna_Project_-_Pepper%26Carrot_%28animated_comic%29_-_Episode_6_-_The_Potion_Contest.webm', logo: seriesPoster,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -313,7 +315,7 @@ class _MainScreenState extends State<MainScreen> {
           ),
           const SizedBox(height: 8),
           const Text(
-            'Version 4.2',
+            'Version 4.3',
             style: TextStyle(color: Colors.white54),
           ),
         ],
@@ -459,7 +461,7 @@ class _MainScreenState extends State<MainScreen> {
       case 2:
         return moviesPage(mobile);
       case 3:
-        return mediaPage('Series', series, mobile);
+        return seriesPage(mobile);
       case 4:
         return favoritesPage(mobile);
       case 5:
@@ -721,146 +723,62 @@ class _MainScreenState extends State<MainScreen> {
     ));
   }
 
-  Widget mediaPage(
-    String title,
-    List<List<String>> items,
-    bool mobile,
-  ) {
-    final filtered = items.where((item) {
-      return item[1].toLowerCase().contains(search.toLowerCase());
-    }).toList();
-
+  Widget seriesPage(bool mobile) {
+    final query = search.trim().toLowerCase();
+    final matches = 'pepper & carrot animation fantasy'.contains(query) ||
+        episodeTitles.values.any((t) => t.toLowerCase().contains(query));
     return Padding(
       padding: EdgeInsets.all(mobile ? 16 : 28),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          pageTitle(title),
-          const SizedBox(height: 18),
-          Expanded(
-            child: filtered.isEmpty
-                ? emptyState('No content found')
-                : GridView.builder(
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: mobile ? 2 : 4,
-                      crossAxisSpacing: 13,
-                      mainAxisSpacing: 15,
-                      childAspectRatio: mobile ? 0.68 : 0.78,
-                    ),
-                    itemCount: filtered.length,
-                    itemBuilder: (context, i) {
-                      return mediaCard(title, filtered[i]);
-                    },
-                  ),
-          ),
-        ],
-      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        pageTitle('Series'), const SizedBox(height: 12),
+        Expanded(child: !matches ? emptyState('No series found') : ListView(children: [
+          Material(color: panel, borderRadius: BorderRadius.circular(15),
+            clipBehavior: Clip.antiAlias, child: InkWell(onTap: showSeries,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                SizedBox(height: 180, width: double.infinity, child: Image.network(seriesPoster,
+                  fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.video_library, size: 64, color: blue))),
+                const Padding(padding: EdgeInsets.all(12), child: Text('Pepper & Carrot', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold))),
+                const Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('Animation / Fantasy • 4 released episodes')),
+                const Padding(padding: EdgeInsets.all(12), child: Text('View episodes', style: TextStyle(color: blue))),
+              ]))),
+        ])),
+      ]),
     );
   }
 
-  Widget mediaCard(String type, List<String> item) {
-    final isFavorite = favorites.contains(item[1]);
-
-    return InkWell(
-      onTap: () => showMessage('Demo content. Playlist required.'),
-      borderRadius: BorderRadius.circular(15),
-      child: Container(
-        decoration: BoxDecoration(
-          color: panel,
-          borderRadius: BorderRadius.circular(15),
-          border: Border.all(color: Colors.white10),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Container(
-                width: double.infinity,
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      Color(0xFF174A85),
-                      Color(0xFF10182C),
-                    ],
-                  ),
-                  borderRadius: BorderRadius.vertical(
-                    top: Radius.circular(15),
-                  ),
-                ),
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    Icon(
-                      type == 'Series'
-                          ? Icons.video_library
-                          : Icons.movie_outlined,
-                      size: 55,
-                      color: Colors.white30,
-                    ),
-                    Positioned(
-                      top: 8,
-                      left: 8,
-                      child: Container(
-                        padding: const EdgeInsets.all(5),
-                        decoration: BoxDecoration(
-                          color: blue,
-                          borderRadius: BorderRadius.circular(5),
-                        ),
-                        child: Text(
-                          item[0],
-                          style: const TextStyle(
-                            fontSize: 9,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 9,
-                vertical: 7,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      item[1],
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    padding: EdgeInsets.zero,
-                    onPressed: () {
-                      setState(() {
-                        if (isFavorite) {
-                          favorites.remove(item[1]);
-                        } else {
-                          favorites.add(item[1]);
-                        }
-                      });
-                    },
-                    icon: Icon(
-                      isFavorite ? Icons.favorite : Icons.favorite_border,
-                      color: isFavorite ? Colors.redAccent : Colors.white54,
-                      size: 18,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+  void showSeries() {
+    showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Pepper & Carrot'),
+      content: SizedBox(width: 480, child: SingleChildScrollView(child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('A young witch and her cat explore a magical world.'),
+          const SizedBox(height: 12),
+          const Text('Released episodes', style: TextStyle(fontWeight: FontWeight.bold)),
+          ...episodeTitles.entries.map((e) => ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('Episode ${e.key}: ${e.value}'),
+            subtitle: Text(e.key == 6 ? 'In-app player' : 'Official source page'),
+            trailing: Icon(e.key == 6 ? Icons.play_circle : Icons.info_outline, color: blue),
+            onTap: () {
+              if (e.key == 6) {
+                Navigator.pop(ctx);
+                Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChannelPlayerPage(channel: playableEpisode)));
+              } else {
+                showDialog<void>(context: ctx, builder: (info) => AlertDialog(
+                  title: Text(e.value),
+                  content: SelectableText('Direct video not verified. Copy this official page into your browser:\nhttps://morevnaproject.org/pepper-and-carrot/episode-${e.key}/'),
+                  actions: [TextButton(onPressed: () => Navigator.pop(info), child: const Text('Close'))],
+                ));
+              }
+            },
+          )),
+          const SizedBox(height: 8),
+          const SelectableText('Credits: Morevna Project, David Revoy, Nikolai Mamashev and Gregoire Lourme. Episode 6: CC BY-SA 4.0. Source: Wikimedia Commons / Morevna Project. https://creativecommons.org/licenses/by-sa/4.0/'),
+        ],
+      ))),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+        TextButton.icon(onPressed: () { toggleChannel(playableEpisode); Navigator.pop(ctx); }, icon: const Icon(Icons.favorite_border), label: const Text('Toggle episode 6 favorite'))],
+    ));
   }
 
   Widget favoritesPage(bool mobile) {
@@ -869,7 +787,7 @@ class _MainScreenState extends State<MainScreen> {
     return Padding(padding: EdgeInsets.all(mobile ? 16 : 28), child: Column(
       crossAxisAlignment: CrossAxisAlignment.start, children: [
         pageTitle('Favorites'), const SizedBox(height: 18),
-        Expanded(child: filtered.isEmpty ? emptyState('Your favorite channels and movies will appear here') :
+        Expanded(child: filtered.isEmpty ? emptyState('Your favorite channels, movies and episodes will appear here') :
           GridView.builder(gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: mobile ? 1 : 2, mainAxisExtent: 90,
             crossAxisSpacing: 14, mainAxisSpacing: 14), itemCount: filtered.length,
@@ -904,7 +822,7 @@ class _MainScreenState extends State<MainScreen> {
           settingTile(
             Icons.info_outline,
             'About TV PREMIUM',
-            'Version 4.2',
+            'Version 4.3',
           ),
           const SizedBox(height: 20),
           ElevatedButton.icon(
