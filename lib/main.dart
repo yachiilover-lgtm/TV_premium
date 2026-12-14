@@ -44,6 +44,7 @@ class _MainScreenState extends State<MainScreen> {
   String search = '';
 
   String liveCategory = 'Morocco';
+  int _loadRequest = 0;
   bool loadingChannels = false;
   String? channelError;
   List<IPTVChannel> liveChannels = [];
@@ -61,6 +62,7 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   Future<void> loadChannels() async {
+    final request = ++_loadRequest;
     setState(() {
       loadingChannels = true;
       channelError = null;
@@ -75,16 +77,16 @@ class _MainScreenState extends State<MainScreen> {
       }
 
       final parsed = parseM3U(response.body);
-      if (!mounted) return;
+      if (!mounted || request != _loadRequest) return;
       setState(() {
-        liveChannels = parsed.take(500).toList();
+        liveChannels = parsed;
         loadingChannels = false;
         if (parsed.isEmpty) {
           channelError = 'No channels were found in this playlist.';
         }
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || request != _loadRequest) return;
       setState(() {
         loadingChannels = false;
         channelError = 'Could not load channels. Check your internet and try again.';
@@ -211,7 +213,7 @@ class _MainScreenState extends State<MainScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            '鈻� TV PREMIUM',
+            '▶ TV PREMIUM',
             style: TextStyle(
               color: blue,
               fontSize: 19,
@@ -229,7 +231,7 @@ class _MainScreenState extends State<MainScreen> {
           ),
           const SizedBox(height: 8),
           const Text(
-            'Version 3.0',
+            'Version 4.0',
             style: TextStyle(color: Colors.white54),
           ),
         ],
@@ -499,92 +501,94 @@ class _MainScreenState extends State<MainScreen> {
     );
   }
 
-  Widget contentPage(
-    String title,
-    List<List<String>> items,
-    bool mobile,
-  ) {
-    final filtered = items.where((item) {
-      return item[0].toLowerCase().contains(search.toLowerCase());
-    }).toList();
-
+  Widget liveTvPage(bool mobile) {
+    final query = search.trim().toLowerCase();
+    final filtered = liveChannels.where((channel) =>
+        channel.name.toLowerCase().contains(query) ||
+        channel.group.toLowerCase().contains(query)).toList();
     return Padding(
       padding: EdgeInsets.all(mobile ? 16 : 28),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          pageTitle(title),
-          const SizedBox(height: 18),
-          Expanded(
-            child: filtered.isEmpty
-                ? emptyState('No channels found')
-                : GridView.builder(
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: mobile ? 1 : 3,
-                      crossAxisSpacing: 14,
-                      mainAxisSpacing: 14,
-                      childAspectRatio: mobile ? 2.8 : 2.1,
-                    ),
-                    itemCount: filtered.length,
-                    itemBuilder: (context, i) {
-                      return channelCard(filtered[i]);
-                    },
-                  ),
+          pageTitle('Live TV'),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: playlists.keys.map((category) => ChoiceChip(
+              label: Text(category),
+              selected: liveCategory == category,
+              onSelected: (value) {
+                if (!value || liveCategory == category) return;
+                setState(() => liveCategory = category);
+                loadChannels();
+              },
+            )).toList(),
           ),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(child: Text('${filtered.length} channels')),
+            IconButton(onPressed: loadingChannels ? null : loadChannels,
+                tooltip: 'Refresh channels', icon: const Icon(Icons.refresh)),
+          ]),
+          Expanded(child: loadingChannels
+              ? const Center(child: CircularProgressIndicator())
+              : channelError != null
+                  ? Center(child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(channelError!, textAlign: TextAlign.center),
+                        ElevatedButton(onPressed: loadChannels, child: const Text('Retry')),
+                      ],
+                    ))
+                  : filtered.isEmpty ? emptyState('No channels found')
+                  : GridView.builder(
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: mobile ? 1 : 3,
+                        crossAxisSpacing: 14,
+                        mainAxisSpacing: 14,
+                        mainAxisExtent: 90,
+                      ),
+                      itemCount: filtered.length,
+                      itemBuilder: (context, i) => liveChannelCard(filtered[i]),
+                    )),
         ],
       ),
     );
   }
 
-  Widget channelCard(List<String> item) {
-    return Container(
-      decoration: BoxDecoration(
-        color: panel,
+  Widget liveChannelCard(IPTVChannel channel) {
+    return Material(
+      color: panel,
+      borderRadius: BorderRadius.circular(15),
+      child: InkWell(
         borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: Colors.white10),
-      ),
-      padding: const EdgeInsets.all(12),
-      child: Row(
-        children: [
-          Container(
-            width: 45,
-            height: 45,
-            decoration: BoxDecoration(
-              color: blue.withOpacity(0.15),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Icon(Icons.live_tv, color: blue),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => ChannelPlayerPage(channel: channel),
+        )),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(children: [
+            SizedBox(width: 45, height: 45,
+              child: channel.logo != null && channel.logo!.isNotEmpty
+                  ? Image.network(channel.logo!, fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => const Icon(Icons.live_tv, color: blue))
+                  : const Icon(Icons.live_tv, color: blue)),
+            const SizedBox(width: 12),
+            Expanded(child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  item[0],
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                  overflow: TextOverflow.ellipsis,
-                ),
-                Text(
-                  item[1],
-                  style: const TextStyle(color: Colors.white54, fontSize: 12),
-                ),
-                const Text(
-                  'DEMO 鈥� No stream',
-                  style: TextStyle(
-                    color: Colors.orangeAccent,
-                    fontSize: 10,
-                  ),
-                ),
+                Text(channel.name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.bold)),
+                Text(channel.group, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white54, fontSize: 12)),
               ],
-            ),
-          ),
-          IconButton(
-            onPressed: () => showMessage('Connect your playlist first.'),
-            icon: const Icon(Icons.play_circle_outline, color: blue),
-          ),
-        ],
+            )),
+            const Icon(Icons.play_circle_outline, color: blue),
+          ]),
+        ),
       ),
     );
   }
@@ -777,7 +781,7 @@ class _MainScreenState extends State<MainScreen> {
           settingTile(
             Icons.playlist_play,
             'Playlist',
-            'No playlist connected',
+            'Public playlists: Morocco, Sports, International',
           ),
           settingTile(
             Icons.language,
@@ -792,7 +796,7 @@ class _MainScreenState extends State<MainScreen> {
           settingTile(
             Icons.info_outline,
             'About TV PREMIUM',
-            'Version 3.0',
+            'Version 4.0',
           ),
           const SizedBox(height: 20),
           ElevatedButton.icon(
