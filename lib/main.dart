@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:video_player/video_player.dart';
 
@@ -45,6 +46,11 @@ class MainScreen extends StatefulWidget {
 class _MainScreenState extends State<MainScreen> {
   int selected = 0;
   String search = '';
+  final searchController = TextEditingController();
+  void navigate(int i) {
+    searchController.clear();
+    setState(() { selected = i; search = ''; movieGenre = 'All'; });
+  }
 
   String liveCategory = 'Morocco';
   int _loadRequest = 0;
@@ -108,6 +114,7 @@ class _MainScreenState extends State<MainScreen> {
     if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
       showMessage('Enter a valid HTTPS playlist URL.'); return;
     }
+    searchController.clear();
     setState(() { customPlaylist = value; liveCategory = 'My playlist'; selected = 1; search = ''; });
     loadChannels();
     try {
@@ -119,6 +126,7 @@ class _MainScreenState extends State<MainScreen> {
   @override
   void dispose() {
     _refreshTimer?.cancel();
+    searchController.dispose();
     super.dispose();
   }
 
@@ -315,7 +323,7 @@ class _MainScreenState extends State<MainScreen> {
           ),
           const SizedBox(height: 8),
           const Text(
-            'Version 4.3',
+            'Version 4.4',
             style: TextStyle(color: Colors.white54),
           ),
         ],
@@ -328,11 +336,11 @@ class _MainScreenState extends State<MainScreen> {
       padding: const EdgeInsets.only(bottom: 9),
       child: Focus(
         onFocusChange: (value) {
-          if (value) setState(() => selected = i);
+          // Focus alone does not change pages.
         },
         child: InkWell(
           autofocus: i == 0,
-          onTap: () => setState(() => selected = i),
+          onTap: () => navigate(i),
           borderRadius: BorderRadius.circular(12),
           child: Container(
             padding: const EdgeInsets.symmetric(
@@ -371,12 +379,7 @@ class _MainScreenState extends State<MainScreen> {
         backgroundColor: const Color(0xFF0C1528),
         indicatorColor: blue.withOpacity(0.25),
         selectedIndex: selected,
-        onDestinationSelected: (i) {
-          setState(() {
-            selected = i;
-            search = '';
-          });
-        },
+        onDestinationSelected: navigate,
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.home_outlined),
@@ -432,6 +435,7 @@ class _MainScreenState extends State<MainScreen> {
             width: mobile ? 125 : 220,
             height: 42,
             child: TextField(
+              controller: searchController,
               onChanged: (value) {
                 setState(() => search = value);
               },
@@ -558,10 +562,7 @@ class _MainScreenState extends State<MainScreen> {
   Widget categoryCard(String title, IconData icon, int target) {
     return InkWell(
       onTap: () {
-        setState(() {
-          selected = target;
-          search = '';
-        });
+        navigate(target);
       },
       borderRadius: BorderRadius.circular(15),
       child: Container(
@@ -634,21 +635,21 @@ class _MainScreenState extends State<MainScreen> {
                         mainAxisExtent: 90,
                       ),
                       itemCount: filtered.length,
-                      itemBuilder: (context, i) => liveChannelCard(filtered[i]),
+                      itemBuilder: (context, i) => liveChannelCard(filtered[i], queue: filtered),
                     )),
         ],
       ),
     );
   }
 
-  Widget liveChannelCard(IPTVChannel channel) {
+  Widget liveChannelCard(IPTVChannel channel, {List<IPTVChannel>? queue}) {
     return Material(
       color: panel,
       borderRadius: BorderRadius.circular(15),
       child: InkWell(
         borderRadius: BorderRadius.circular(15),
         onTap: () => Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => ChannelPlayerPage(channel: channel),
+          builder: (_) => ChannelPlayerPage(channel: channel, queue: queue),
         )),
         child: Padding(
           padding: const EdgeInsets.all(12),
@@ -687,7 +688,7 @@ class _MainScreenState extends State<MainScreen> {
     return Padding(
       padding: EdgeInsets.all(mobile ? 16 : 28),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        pageTitle('Movies'),
+        Row(children: [Expanded(child: pageTitle('Movies')), IconButton(tooltip: 'Reset filters', onPressed: () => navigate(2), icon: const Icon(Icons.refresh))]),
         const Text('Open films by Blender Foundation', style: TextStyle(color: Colors.white54)),
         SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children:
           ['All', 'Animation', 'Fantasy', 'Sci-Fi'].map((g) => Padding(
@@ -705,7 +706,7 @@ class _MainScreenState extends State<MainScreen> {
                   errorBuilder: (_, __, ___) => const Icon(Icons.movie, size: 55, color: blue)))),
                 Padding(padding: const EdgeInsets.all(8), child: Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
                 Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  IconButton(tooltip: 'Play', onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChannelPlayerPage(channel: c))), icon: const Icon(Icons.play_circle, color: blue)),
+                  IconButton(tooltip: 'Play', onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChannelPlayerPage(channel: c, queue: openMovies, onDemand: true))), icon: const Icon(Icons.play_circle, color: blue)),
                   IconButton(tooltip: 'Favorite', onPressed: () => toggleChannel(c), icon: Icon(savedChannels.containsKey(c.url) ? Icons.favorite : Icons.favorite_border, color: Colors.redAccent)),
                 ]),
               ])));
@@ -719,7 +720,7 @@ class _MainScreenState extends State<MainScreen> {
       title: Text(c.name),
       content: Text('${movieDescriptions[openMovies.indexOf(c)]}\n\nBlender Foundation / Blender Institute. Creative Commons Attribution 3.0. Source: Blender Open Movies; video hosted in Google sample bucket.'),
       actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
-        FilledButton.icon(onPressed: () { Navigator.pop(ctx); Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChannelPlayerPage(channel: c))); }, icon: const Icon(Icons.play_arrow), label: const Text('Play'))],
+        FilledButton.icon(onPressed: () { Navigator.pop(ctx); Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChannelPlayerPage(channel: c, queue: openMovies, onDemand: true))); }, icon: const Icon(Icons.play_arrow), label: const Text('Play'))],
     ));
   }
 
@@ -730,7 +731,7 @@ class _MainScreenState extends State<MainScreen> {
     return Padding(
       padding: EdgeInsets.all(mobile ? 16 : 28),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        pageTitle('Series'), const SizedBox(height: 12),
+        Row(children: [Expanded(child: pageTitle('Series')), IconButton(tooltip: 'Reset filters', onPressed: () => navigate(3), icon: const Icon(Icons.refresh))]), const SizedBox(height: 12),
         Expanded(child: !matches ? emptyState('No series found') : ListView(children: [
           Material(color: panel, borderRadius: BorderRadius.circular(15),
             clipBehavior: Clip.antiAlias, child: InkWell(onTap: showSeries,
@@ -762,7 +763,7 @@ class _MainScreenState extends State<MainScreen> {
             onTap: () {
               if (e.key == 6) {
                 Navigator.pop(ctx);
-                Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChannelPlayerPage(channel: playableEpisode)));
+                Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChannelPlayerPage(channel: playableEpisode, onDemand: true)));
               } else {
                 showDialog<void>(context: ctx, builder: (info) => AlertDialog(
                   title: Text(e.value),
@@ -791,7 +792,7 @@ class _MainScreenState extends State<MainScreen> {
           GridView.builder(gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: mobile ? 1 : 2, mainAxisExtent: 90,
             crossAxisSpacing: 14, mainAxisSpacing: 14), itemCount: filtered.length,
-            itemBuilder: (_, i) => liveChannelCard(filtered[i]))),
+            itemBuilder: (_, i) => liveChannelCard(filtered[i], queue: filtered))),
       ],
     ));
   }
@@ -822,7 +823,7 @@ class _MainScreenState extends State<MainScreen> {
           settingTile(
             Icons.info_outline,
             'About TV PREMIUM',
-            'Version 4.3',
+            'Version 4.4',
           ),
           const SizedBox(height: 20),
           ElevatedButton.icon(
@@ -934,9 +935,9 @@ class IPTVChannel {
 
 class ChannelPlayerPage extends StatefulWidget {
   final IPTVChannel channel;
-
-  const ChannelPlayerPage({super.key, required this.channel});
-
+  final List<IPTVChannel>? queue;
+  final bool onDemand;
+  const ChannelPlayerPage({super.key, required this.channel, this.queue, this.onDemand = false});
   @override
   State<ChannelPlayerPage> createState() => _ChannelPlayerPageState();
 }
@@ -944,129 +945,90 @@ class ChannelPlayerPage extends StatefulWidget {
 class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
   VideoPlayerController? controller;
   String? error;
-  bool loading = true;
-
+  bool loading = true, full = false;
+  double volume = 1, previousVolume = 1;
+  int request = 0;
+  late final List<IPTVChannel> queue;
+  late int index;
+  IPTVChannel get current => queue[index];
+  bool get vod => widget.onDemand || current.url.toLowerCase().endsWith('.mp4') || current.url.toLowerCase().endsWith('.webm');
   @override
   void initState() {
     super.initState();
+    queue = List.of(widget.queue ?? [widget.channel]);
+    index = queue.indexWhere((c) => c.url == widget.channel.url);
+    if (index < 0) { queue.add(widget.channel); index = queue.length - 1; }
     initializePlayer();
   }
-
   Future<void> initializePlayer() async {
-    setState(() {
-      loading = true;
-      error = null;
-    });
-
-    final oldController = controller;
-    controller = null;
-    await oldController?.dispose();
-
+    final id = ++request;
+    final url = current.url;
+    final old = controller;
+    setState(() { controller = null; loading = true; error = null; });
+    await old?.dispose();
     VideoPlayerController? pending;
     try {
-      final next = VideoPlayerController.networkUrl(Uri.parse(widget.channel.url));
+      if (!mounted || id != request) return;
+      final next = VideoPlayerController.networkUrl(Uri.parse(url));
       pending = next;
       await next.initialize().timeout(const Duration(seconds: 30));
-      await next.setLooping(false);
-      if (!mounted) {
-        await next.dispose();
-        return;
-      }
-      setState(() {
-        controller = next;
-        loading = false;
-      });
+      if (!mounted || id != request) { await next.dispose(); return; }
+      await next.setVolume(volume);
       await next.play();
-    } catch (_) {
-      if (controller == pending) controller = null;
+      if (!mounted || id != request) { await next.dispose(); return; }
+      setState(() { controller = next; loading = false; });
+    } catch (e) {
       await pending?.dispose();
-      if (!mounted) return;
-      setState(() {
-        loading = false;
-        error = 'This stream is currently unavailable. Try another channel.';
-      });
+      if (!mounted || id != request) return;
+      setState(() { loading = false; error = e.toString(); });
     }
   }
-
+  void change(int delta) {
+    if (queue.length < 2) return;
+    index = (index + delta + queue.length) % queue.length;
+    initializePlayer();
+  }
+  void setVolume(double v) {
+    setState(() => volume = v);
+    controller?.setVolume(v);
+  }
+  void toggleFull() {
+    setState(() => full = !full);
+    SystemChrome.setEnabledSystemUIMode(full ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
+  }
   @override
   void dispose() {
+    request++;
     controller?.dispose();
+    if (full) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
-
   @override
   Widget build(BuildContext context) {
-    final player = controller;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          widget.channel.name,
-          overflow: TextOverflow.ellipsis,
-        ),
-        backgroundColor: const Color(0xFF0C1528),
-      ),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: loading
-              ? const Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    CircularProgressIndicator(),
-                    SizedBox(height: 14),
-                    Text('Connecting to stream...'),
-                  ],
-                )
-              : error != null
-                  ? Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.error_outline,
-                            size: 52, color: Colors.orangeAccent),
-                        const SizedBox(height: 12),
-                        Text(error!, textAlign: TextAlign.center),
-                        const SizedBox(height: 12),
-                        ElevatedButton.icon(
-                          onPressed: initializePlayer,
-                          icon: const Icon(Icons.refresh),
-                          label: const Text('Retry'),
-                        ),
-                      ],
-                    )
-                  : player != null && player.value.isInitialized
-                      ? Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            AspectRatio(
-                              aspectRatio: player.value.aspectRatio > 0
-                                  ? player.value.aspectRatio
-                                  : 16 / 9,
-                              child: VideoPlayer(player),
-                            ),
-                            const SizedBox(height: 16),
-                            IconButton(
-                              iconSize: 48,
-                              onPressed: () {
-                                setState(() {
-                                  if (player.value.isPlaying) {
-                                    player.pause();
-                                  } else {
-                                    player.play();
-                                  }
-                                });
-                              },
-                              icon: Icon(
-                                player.value.isPlaying
-                                    ? Icons.pause_circle
-                                    : Icons.play_circle,
-                                color: blue,
-                              ),
-                            ),
-                          ],
-                        )
-                      : const Text('Player could not be initialized.'),
-        ),
-      ),
+    final p = controller;
+    return Scaffold(backgroundColor: Colors.black,
+      appBar: full ? null : AppBar(title: Text(current.name, overflow: TextOverflow.ellipsis)),
+      body: SafeArea(child: Column(children: [
+        Expanded(child: Center(child: loading ? const CircularProgressIndicator() : error != null ?
+          SingleChildScrollView(padding: const EdgeInsets.all(20), child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.error_outline, color: Colors.orange, size: 48),
+            const Text('Playback failed. Retry or choose another item.'),
+            Text(error!, maxLines: 5, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+            TextButton(onPressed: initializePlayer, child: const Text('Retry')),
+          ])) : p == null ? const Text('No video') : AspectRatio(aspectRatio: p.value.aspectRatio > 0 ? p.value.aspectRatio : 16/9, child: VideoPlayer(p)))),
+        if (p != null) ValueListenableBuilder<VideoPlayerValue>(valueListenable: p, builder: (_, v, __) => Column(mainAxisSize: MainAxisSize.min, children: [
+          if (v.hasError) Text(v.errorDescription ?? 'Playback error', maxLines: 2),
+          if (vod && v.duration.inMilliseconds > 0) VideoProgressIndicator(p, allowScrubbing: true, padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8)),
+          IconButton(tooltip: 'Play / Pause', onPressed: () { if (v.isPlaying) { p.pause(); } else { p.play(); } }, icon: Icon(v.isPlaying ? Icons.pause_circle : Icons.play_circle, size: 40)),
+        ])),
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          IconButton(tooltip: 'Previous', onPressed: queue.length > 1 ? () => change(-1) : null, icon: const Icon(Icons.skip_previous)),
+          IconButton(tooltip: 'Mute', onPressed: () { if (volume > 0) { previousVolume = volume; setVolume(0); } else { setVolume(previousVolume); } }, icon: Icon(volume == 0 ? Icons.volume_off : Icons.volume_up)),
+          Flexible(child: SizedBox(width: 180, child: Slider(value: volume, onChanged: setVolume))),
+          IconButton(tooltip: 'Next', onPressed: queue.length > 1 ? () => change(1) : null, icon: const Icon(Icons.skip_next)),
+          IconButton(tooltip: 'Full screen', onPressed: toggleFull, icon: Icon(full ? Icons.fullscreen_exit : Icons.fullscreen)),
+        ]),
+      ])),
     );
   }
 }
