@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:video_player/video_player.dart';
@@ -45,12 +48,90 @@ class _MainScreenState extends State<MainScreen> {
 
   String liveCategory = 'Morocco';
   int _loadRequest = 0;
+  Timer? _refreshTimer;
+  SharedPreferences? _prefs;
+  final Map<String, IPTVChannel> savedChannels = {};
+  String? customPlaylist;
+  Map<String, String> get sources => {
+    ...playlists,
+    if (customPlaylist != null) 'My playlist': customPlaylist!,
+  };
+
+  Future<void> restorePreferences() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      setState(() {
+        _prefs = prefs;
+        customPlaylist = prefs.getString('customPlaylist');
+        for (final raw in prefs.getStringList('savedChannels') ?? <String>[]) {
+          try {
+            final data = jsonDecode(raw) as Map<String, dynamic>;
+            final c = IPTVChannel(name: data['name'] as String,
+              group: data['group'] as String, url: data['url'] as String,
+              logo: data['logo'] as String?);
+            savedChannels[c.url] = c;
+          } catch (_) {}
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> toggleChannel(IPTVChannel c) async {
+    setState(() {
+      if (savedChannels.containsKey(c.url)) {
+        savedChannels.remove(c.url);
+      } else {
+        savedChannels[c.url] = c;
+      }
+    });
+    try {
+      final prefs = _prefs ?? await SharedPreferences.getInstance();
+      await prefs.setStringList('savedChannels', savedChannels.values.map((c) =>
+        jsonEncode({'name': c.name, 'group': c.group, 'url': c.url, 'logo': c.logo})).toList());
+    } catch (_) {
+      if (mounted) showMessage('Could not save favorites.');
+    }
+  }
+
+  Future<void> connectPlaylist() async {
+    String input = customPlaylist ?? '';
+    final value = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Connect authorized M3U playlist'),
+      content: TextFormField(initialValue: input, onChanged: (v) => input = v,
+        keyboardType: TextInputType.url, decoration: const InputDecoration(hintText: 'HTTPS playlist URL')),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, input.trim()), child: const Text('Connect'))],
+    ));
+    if (!mounted || value == null) return;
+    final uri = Uri.tryParse(value);
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
+      showMessage('Enter a valid HTTPS playlist URL.'); return;
+    }
+    setState(() { customPlaylist = value; liveCategory = 'My playlist'; selected = 1; search = ''; });
+    loadChannels();
+    try {
+      final prefs = _prefs ?? await SharedPreferences.getInstance();
+      await prefs.setString('customPlaylist', value);
+    } catch (_) { if (mounted) showMessage('Playlist could not be saved.'); }
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    super.dispose();
+  }
+
   bool loadingChannels = false;
   String? channelError;
   List<IPTVChannel> liveChannels = [];
 
   static const Map<String, String> playlists = {
     'Morocco': 'https://iptv-org.github.io/iptv/countries/ma.m3u',
+    'France': 'https://iptv-org.github.io/iptv/countries/fr.m3u',
+    'News': 'https://iptv-org.github.io/iptv/categories/news.m3u',
+    'Kids': 'https://iptv-org.github.io/iptv/categories/kids.m3u',
+    'Music': 'https://iptv-org.github.io/iptv/categories/music.m3u',
     'Sports': 'https://iptv-org.github.io/iptv/categories/sports.m3u',
     'International': 'https://iptv-org.github.io/iptv/index.m3u',
   };
@@ -58,7 +139,11 @@ class _MainScreenState extends State<MainScreen> {
   @override
   void initState() {
     super.initState();
+    restorePreferences();
     loadChannels();
+    _refreshTimer = Timer.periodic(const Duration(minutes: 30), (_) {
+      if (mounted && selected == 1 && !loadingChannels) loadChannels();
+    });
   }
 
   Future<void> loadChannels() async {
@@ -70,16 +155,16 @@ class _MainScreenState extends State<MainScreen> {
     });
 
     try {
-      final uri = Uri.parse(playlists[liveCategory]!);
+      final uri = Uri.parse(sources[liveCategory]!);
       final response = await http.get(uri).timeout(const Duration(seconds: 45));
       if (response.statusCode != 200) {
         throw Exception('Playlist server returned ${response.statusCode}');
       }
 
-      final parsed = parseM3U(response.body);
+      final parsed = parseM3U(utf8.decode(response.bodyBytes, allowMalformed: true));
       if (!mounted || request != _loadRequest) return;
       setState(() {
-        liveChannels = parsed;
+        liveChannels = {for (final c in parsed) c.url: c}.values.toList();
         loadingChannels = false;
         if (parsed.isEmpty) {
           channelError = 'No channels were found in this playlist.';
@@ -144,15 +229,6 @@ class _MainScreenState extends State<MainScreen> {
     Icons.video_library_rounded,
     Icons.favorite_rounded,
     Icons.settings_rounded,
-  ];
-
-  final channels = [
-    ['Demo Channel 1', 'Entertainment'],
-    ['Demo Channel 2', 'Sports'],
-    ['Demo Channel 3', 'News'],
-    ['Demo Channel 4', 'Movies'],
-    ['Demo Channel 5', 'Documentary'],
-    ['Demo Channel 6', 'Music'],
   ];
 
   final movies = [
@@ -231,7 +307,7 @@ class _MainScreenState extends State<MainScreen> {
           ),
           const SizedBox(height: 8),
           const Text(
-            'Version 4.0',
+            'Version 4.1',
             style: TextStyle(color: Colors.white54),
           ),
         ],
@@ -513,10 +589,9 @@ class _MainScreenState extends State<MainScreen> {
         children: [
           pageTitle('Live TV'),
           const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            children: playlists.keys.map((category) => ChoiceChip(
+          SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(
+
+            children: sources.keys.map((category) => ChoiceChip(
               label: Text(category),
               selected: liveCategory == category,
               onSelected: (value) {
@@ -525,7 +600,7 @@ class _MainScreenState extends State<MainScreen> {
                 loadChannels();
               },
             )).toList(),
-          ),
+          )),
           const SizedBox(height: 8),
           Row(children: [
             Expanded(child: Text('${filtered.length} channels')),
@@ -545,7 +620,7 @@ class _MainScreenState extends State<MainScreen> {
                   : filtered.isEmpty ? emptyState('No channels found')
                   : GridView.builder(
                       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: mobile ? 1 : 3,
+                        crossAxisCount: mobile ? 1 : 2,
                         crossAxisSpacing: 14,
                         mainAxisSpacing: 14,
                         mainAxisExtent: 90,
@@ -586,6 +661,9 @@ class _MainScreenState extends State<MainScreen> {
                     style: const TextStyle(color: Colors.white54, fontSize: 12)),
               ],
             )),
+            IconButton(tooltip: 'Favorite', onPressed: () => toggleChannel(channel),
+              icon: Icon(savedChannels.containsKey(channel.url) ? Icons.favorite : Icons.favorite_border,
+                color: savedChannels.containsKey(channel.url) ? Colors.redAccent : Colors.white54)),
             const Icon(Icons.play_circle_outline, color: blue),
           ]),
         ),
@@ -736,38 +814,18 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   Widget favoritesPage(bool mobile) {
-    final all = [...movies, ...series];
-    final filtered = all.where((item) {
-      return favorites.contains(item[1]) &&
-          item[1].toLowerCase().contains(search.toLowerCase());
-    }).toList();
-
-    return Padding(
-      padding: EdgeInsets.all(mobile ? 16 : 28),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          pageTitle('Favorites'),
-          const SizedBox(height: 18),
-          Expanded(
-            child: filtered.isEmpty
-                ? emptyState('Your favorites will appear here')
-                : GridView.builder(
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: mobile ? 2 : 4,
-                      crossAxisSpacing: 13,
-                      mainAxisSpacing: 15,
-                      childAspectRatio: mobile ? 0.68 : 0.78,
-                    ),
-                    itemCount: filtered.length,
-                    itemBuilder: (context, i) {
-                      return mediaCard('Favorites', filtered[i]);
-                    },
-                  ),
-          ),
-        ],
-      ),
-    );
+    final filtered = savedChannels.values.where((c) =>
+      c.name.toLowerCase().contains(search.toLowerCase())).toList();
+    return Padding(padding: EdgeInsets.all(mobile ? 16 : 28), child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start, children: [
+        pageTitle('Favorite channels'), const SizedBox(height: 18),
+        Expanded(child: filtered.isEmpty ? emptyState('Your favorite channels will appear here') :
+          GridView.builder(gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: mobile ? 1 : 2, mainAxisExtent: 90,
+            crossAxisSpacing: 14, mainAxisSpacing: 14), itemCount: filtered.length,
+            itemBuilder: (_, i) => liveChannelCard(filtered[i]))),
+      ],
+    ));
   }
 
   Widget settingsPage(bool mobile) {
@@ -781,7 +839,7 @@ class _MainScreenState extends State<MainScreen> {
           settingTile(
             Icons.playlist_play,
             'Playlist',
-            'Public playlists: Morocco, Sports, International',
+            customPlaylist == null ? 'Public playlists included' : 'Public + custom playlist',
           ),
           settingTile(
             Icons.language,
@@ -796,13 +854,11 @@ class _MainScreenState extends State<MainScreen> {
           settingTile(
             Icons.info_outline,
             'About TV PREMIUM',
-            'Version 4.0',
+            'Version 4.1',
           ),
           const SizedBox(height: 20),
           ElevatedButton.icon(
-            onPressed: () => showMessage(
-              'Playlist integration will be added next.',
-            ),
+            onPressed: connectPlaylist,
             icon: const Icon(Icons.add),
             label: const Text('Connect playlist'),
             style: ElevatedButton.styleFrom(
@@ -938,10 +994,12 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
     controller = null;
     await oldController?.dispose();
 
+    VideoPlayerController? pending;
     try {
       final next = VideoPlayerController.networkUrl(Uri.parse(widget.channel.url));
+      pending = next;
       await next.initialize().timeout(const Duration(seconds: 30));
-      await next.setLooping(true);
+      await next.setLooping(false);
       if (!mounted) {
         await next.dispose();
         return;
@@ -952,6 +1010,8 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
       });
       await next.play();
     } catch (_) {
+      if (controller == pending) controller = null;
+      await pending?.dispose();
       if (!mounted) return;
       setState(() {
         loading = false;
