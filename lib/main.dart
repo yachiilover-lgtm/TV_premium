@@ -75,7 +75,8 @@ class _MainScreenState extends State<MainScreen> {
             final data = jsonDecode(raw) as Map<String, dynamic>;
             final c = IPTVChannel(name: data['name'] as String,
               group: data['group'] as String, url: data['url'] as String,
-              logo: data['logo'] as String?);
+              logo: data['logo'] as String?,
+              headers: Map<String, String>.from(data['headers'] as Map? ?? {}));
             final updated = openMovies.where((m) => m.name == c.name && c.url.contains('gtv-videos-bucket')).toList();
             final item = updated.isEmpty ? c : updated.first;
             savedChannels[item.url] = item;
@@ -96,7 +97,7 @@ class _MainScreenState extends State<MainScreen> {
     try {
       final prefs = _prefs ?? await SharedPreferences.getInstance();
       await prefs.setStringList('savedChannels', savedChannels.values.map((c) =>
-        jsonEncode({'name': c.name, 'group': c.group, 'url': c.url, 'logo': c.logo})).toList());
+        jsonEncode({'name': c.name, 'group': c.group, 'url': c.url, 'logo': c.logo, 'headers': c.headers})).toList());
     } catch (_) {
       if (mounted) showMessage('Could not save favorites.');
     }
@@ -143,6 +144,8 @@ class _MainScreenState extends State<MainScreen> {
     'Kids': 'https://iptv-org.github.io/iptv/categories/kids.m3u',
     'Music': 'https://iptv-org.github.io/iptv/categories/music.m3u',
     'Sports': 'https://iptv-org.github.io/iptv/categories/sports.m3u',
+    'French': 'https://iptv-org.github.io/iptv/languages/fra.m3u',
+    'Arabic': 'https://iptv-org.github.io/iptv/languages/ara.m3u',
     'International': 'https://iptv-org.github.io/iptv/index.m3u',
   };
 
@@ -156,71 +159,111 @@ class _MainScreenState extends State<MainScreen> {
     });
   }
 
+  Future<List<dynamic>> apiList(String name) async {
+    final response = await http.get(Uri.parse('https://iptv-org.github.io/api/$name.json')).timeout(const Duration(seconds: 20));
+    if (response.statusCode != 200) throw Exception('API unavailable');
+    return jsonDecode(utf8.decode(response.bodyBytes)) as List<dynamic>;
+  }
+
   Future<void> loadChannels() async {
     final request = ++_loadRequest;
-    setState(() {
-      loadingChannels = true;
-      channelError = null;
-      liveChannels = [];
-    });
-
+    final category = liveCategory;
+    final source = sources[category]!;
+    final cacheKey = 'playlist46:$source';
+    setState(() { loadingChannels = true; channelError = null; liveChannels = []; });
+    String? cached;
+    SharedPreferences? prefs;
     try {
-      final uri = Uri.parse(sources[liveCategory]!);
-      final response = await http.get(uri).timeout(const Duration(seconds: 45));
-      if (response.statusCode != 200) {
-        throw Exception('Playlist server returned ${response.statusCode}');
-      }
-
-      final parsed = parseM3U(utf8.decode(response.bodyBytes, allowMalformed: true));
+      prefs = await SharedPreferences.getInstance();
+      cached = prefs.getString(cacheKey);
+    } catch (_) {}
+    if (!mounted || request != _loadRequest) return;
+    if (cached != null) {
+      final items = parseM3U(cached);
+      if (items.isNotEmpty) setState(() { liveChannels = items; loadingChannels = false; });
+    }
+    try {
+      final response = await http.get(Uri.parse(source)).timeout(const Duration(seconds: 45));
+      if (response.statusCode != 200) throw Exception('Playlist unavailable');
+      final body = utf8.decode(response.bodyBytes, allowMalformed: true);
+      var parsed = parseM3U(body);
+      if (parsed.isEmpty) throw Exception('Empty playlist');
+      try { await prefs?.setString(cacheKey, body); } catch (_) {}
       if (!mounted || request != _loadRequest) return;
-      setState(() {
-        liveChannels = {for (final c in parsed) c.url: c}.values.toList();
-        loadingChannels = false;
-        if (parsed.isEmpty) {
-          channelError = 'No channels were found in this playlist.';
+      setState(() { liveChannels = parsed; loadingChannels = false; });
+      if (category == 'My playlist') return;
+      try {
+        final data = await Future.wait([apiList('streams'), apiList('logos')]);
+        final streams = <String, List<Map<String, dynamic>>>{};
+        final logos = <String, String>{};
+        for (final row in data[0].whereType<Map<String, dynamic>>()) {
+          final id = row['channel'];
+          if (id is String) streams.putIfAbsent(id, () => []).add(row);
         }
-      });
-    } catch (e) {
+        for (final row in data[1].whereType<Map<String, dynamic>>()) {
+          final id = row['channel']; final url = row['url'];
+          if (id is String && url is String && url.startsWith('https://')) logos.putIfAbsent(id, () => url);
+        }
+        final allowedById = <String, Set<String>>{};
+        for (final p in parsed) {
+          if (p.channelId.isNotEmpty) allowedById.putIfAbsent(p.channelId, () => <String>{}).add(p.url);
+        }
+        parsed = parsed.map((c) {
+          final rows = streams[c.channelId] ?? [];
+          final matches = rows.where((r) => r['url'] == c.url);
+          final primary = matches.isEmpty ? null : matches.first;
+          Map<String, String> headersFor(Map<String, dynamic> r) => {
+            if (r['user_agent'] is String && (r['user_agent'] as String).isNotEmpty) 'User-Agent': r['user_agent'] as String,
+            if (r['referrer'] is String && (r['referrer'] as String).isNotEmpty) 'Referer': r['referrer'] as String,
+          };
+          final alternatives = <IPTVChannel>[];
+          // Only use alternative feeds already present in the selected playlist.
+          final allowed = allowedById[c.channelId] ?? <String>{};
+          for (final r in rows) {
+            final url = r['url'];
+            if (url is String && url != c.url && url.startsWith('https://') && allowed.contains(url)) {
+              alternatives.add(IPTVChannel(name: c.name, group: c.group, url: url, headers: headersFor(r)));
+              if (alternatives.length == 2) break;
+            }
+          }
+          return IPTVChannel(name: c.name, group: c.group, url: c.url, channelId: c.channelId,
+            logo: logos[c.channelId] ?? c.logo, headers: {...c.headers, if (primary != null) ...headersFor(primary)}, alternatives: alternatives);
+        }).toList();
+        if (!mounted || request != _loadRequest) return;
+        setState(() => liveChannels = parsed);
+      } catch (_) { /* M3U remains usable if metadata is unavailable. */ }
+    } catch (_) {
       if (!mounted || request != _loadRequest) return;
-      setState(() {
-        loadingChannels = false;
-        channelError = 'Could not load channels. Check your internet and try again.';
-      });
+      setState(() { loadingChannels = false; if (liveChannels.isEmpty) channelError = 'Could not load channels. Check your internet and try again.'; });
     }
   }
 
   List<IPTVChannel> parseM3U(String content) {
-    final result = <IPTVChannel>[];
-    String? name;
-    String group = 'Live TV';
-    String? logo;
-
-    for (final rawLine in content.split(RegExp(r'\r?\n'))) {
-      final line = rawLine.trim();
+    final result = <String, IPTVChannel>{};
+    String? name, logo;
+    String group = 'Live TV', id = '';
+    var headers = <String, String>{};
+    for (final raw in content.split(RegExp(r'\r?\n'))) {
+      final line = raw.trim();
       if (line.startsWith('#EXTINF')) {
         final comma = line.lastIndexOf(',');
         name = comma >= 0 ? line.substring(comma + 1).trim() : 'Unknown channel';
-        final groupMatch = RegExp(r'group-title="([^"]*)"').firstMatch(line);
-        final logoMatch = RegExp(r'tvg-logo="([^"]*)"').firstMatch(line);
-        group = groupMatch?.group(1)?.trim().isNotEmpty == true
-            ? groupMatch!.group(1)!.trim()
-            : 'Live TV';
-        logo = logoMatch?.group(1);
-      } else if (line.isNotEmpty && !line.startsWith('#') && name != null) {
-        if (line.startsWith('http://') || line.startsWith('https://')) {
-          result.add(IPTVChannel(
-            name: name,
-            group: group,
-            url: line,
-            logo: logo,
-          ));
+        group = RegExp(r'group-title="([^"]*)"').firstMatch(line)?.group(1) ?? 'Live TV';
+        logo = RegExp(r'tvg-logo="([^"]*)"').firstMatch(line)?.group(1);
+        id = RegExp(r'tvg-id="([^"]*)"').firstMatch(line)?.group(1) ?? '';
+        headers = {};
+      } else if (line.startsWith('#EXTVLCOPT:http-user-agent=')) {
+        headers['User-Agent'] = line.substring('#EXTVLCOPT:http-user-agent='.length);
+      } else if (line.startsWith('#EXTVLCOPT:http-referrer=')) {
+        headers['Referer'] = line.substring('#EXTVLCOPT:http-referrer='.length);
+      } else if (name != null && line.isNotEmpty && !line.startsWith('#')) {
+        if (line.startsWith('https://') || line.startsWith('http://')) {
+          result[line] = IPTVChannel(name: name, group: group, url: line, logo: logo, channelId: id, headers: Map.of(headers));
         }
         name = null;
-        group = 'Live TV';
-        logo = null;
       }
     }
-    return result;
+    return result.values.toList();
   }
 
   final menus = [
@@ -333,7 +376,7 @@ class _MainScreenState extends State<MainScreen> {
           ),
           const SizedBox(height: 8),
           const Text(
-            'Version 4.5',
+            'Version 4.6',
             style: TextStyle(color: Colors.white54),
           ),
         ],
@@ -844,7 +887,7 @@ class _MainScreenState extends State<MainScreen> {
           settingTile(
             Icons.info_outline,
             'About TV PREMIUM',
-            'Version 4.5',
+            'Version 4.6',
           ),
           const SizedBox(height: 20),
           ElevatedButton.icon(
@@ -945,12 +988,18 @@ class IPTVChannel {
   final String group;
   final String url;
   final String? logo;
+  final String channelId;
+  final Map<String, String> headers;
+  final List<IPTVChannel> alternatives;
 
   const IPTVChannel({
     required this.name,
     required this.group,
     required this.url,
     this.logo,
+    this.channelId = '',
+    this.headers = const {},
+    this.alternatives = const [],
   });
 }
 
@@ -983,26 +1032,29 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
   }
   Future<void> initializePlayer() async {
     final id = ++request;
-    final url = current.url;
+    final item = current;
     final old = controller;
     setState(() { controller = null; loading = true; error = null; });
     await old?.dispose();
-    VideoPlayerController? pending;
-    try {
+    for (final candidate in [item, ...item.alternatives]) {
       if (!mounted || id != request) return;
-      final next = VideoPlayerController.networkUrl(Uri.parse(url));
-      pending = next;
-      await next.initialize().timeout(const Duration(seconds: 30));
-      if (!mounted || id != request) { await next.dispose(); return; }
-      await next.setVolume(volume);
-      await next.play();
-      if (!mounted || id != request) { await next.dispose(); return; }
-      setState(() { controller = next; loading = false; });
-    } catch (e) {
-      await pending?.dispose();
-      if (!mounted || id != request) return;
-      setState(() { loading = false; error = e.toString(); });
+      VideoPlayerController? pending;
+      try {
+        final next = VideoPlayerController.networkUrl(Uri.parse(candidate.url), httpHeaders: candidate.headers);
+        pending = next;
+        await next.initialize().timeout(const Duration(seconds: 20));
+        if (!mounted || id != request) { await next.dispose(); return; }
+        await next.setVolume(volume);
+        await next.play();
+        if (!mounted || id != request) { await next.dispose(); return; }
+        setState(() { controller = next; loading = false; });
+        return;
+      } catch (_) {
+        try { await pending?.dispose(); } catch (_) {}
+      }
     }
+    if (!mounted || id != request) return;
+    setState(() { loading = false; error = 'No available stream. Try another channel.'; });
   }
   void change(int delta) {
     if (queue.length < 2) return;
