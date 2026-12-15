@@ -6,6 +6,9 @@ on:
     branches:
       - main
 
+permissions:
+  contents: write
+
 jobs:
   build:
     name: Build Android APK
@@ -38,10 +41,25 @@ jobs:
         run: flutter pub get
 
       - name: Build APK
-        run: flutter build apk --release
+        run: |
+          flutter build apk --release \
+            --build-number=${{ github.run_number }}
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: TV-PREMIUM-APK
           path: build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Prepare APK
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk TV-PREMIUM.apk
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: TV PREMIUM - Build ${{ github.run_number }}
+          files: TV-PREMIUM.apk
+          make_latest: true
+          generate_release_notes: true
