@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:video_player/video_player.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 void main() {
   runApp(const TVPremium());
@@ -384,7 +385,7 @@ class _MainScreenState extends State<MainScreen> {
           ),
           const SizedBox(height: 8),
           const Text(
-            'Version 4.7',
+            'Version 4.8',
             style: TextStyle(color: Colors.white54),
           ),
         ],
@@ -925,7 +926,7 @@ class _MainScreenState extends State<MainScreen> {
           settingTile(
             Icons.info_outline,
             'About TV PREMIUM',
-            'Version 4.7',
+            'Version 4.8',
           ),
           const SizedBox(height: 20),
           ElevatedButton.icon(
@@ -1158,6 +1159,7 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
   bool busy = false;
   String? error;
   int genre = 0;
+  bool freeOnly = false;
   List<Map<String, dynamic>> items = [], genres = [];
   String get kind => widget.tv ? 'tv' : 'movie';
   Future<Map<String, dynamic>> getData(String path, [Map<String, String> params = const {}]) async {
@@ -1190,8 +1192,8 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
     final q = widget.query.trim();
     setState(() { busy = true; error = null; if (!more) items = []; });
     try {
-      final path = q.isNotEmpty ? 'search/$kind' : genre != 0 ? 'discover/$kind' : '$kind/popular';
-      final data = await getData(path, {'page': '$nextPage', 'include_adult': 'false', if (q.isNotEmpty) 'query': q, if (q.isEmpty && genre != 0) 'with_genres': '$genre'});
+      final path = q.isNotEmpty ? 'search/$kind' : (genre != 0 || freeOnly) ? 'discover/$kind' : '$kind/popular';
+      final data = await getData(path, {'page': '$nextPage', 'include_adult': 'false', if (q.isNotEmpty) 'query': q, if (q.isEmpty && genre != 0) 'with_genres': '$genre', if (q.isEmpty && freeOnly) ...{'watch_region': 'MA', 'with_watch_monetization_types': 'free|ads', 'sort_by': 'popularity.desc'}});
       final rows = List<Map<String, dynamic>>.from(data['results'] as List);
       if (!mounted || id != request) return;
       setState(() { items.addAll(rows); page = nextPage; total = (data['total_pages'] as num?)?.toInt() ?? 1; busy = false; });
@@ -1203,13 +1205,16 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
   Future<void> details(Map<String, dynamic> m) async {
     final id = m['id'];
     if (id is! int) return;
+    final detailFuture = getData('$kind/$id');
+    final providerFuture = getData('$kind/$id/watch/providers');
+    final trailerFuture = getData('$kind/$id/videos');
     await showDialog<void>(context: context, builder: (ctx) => AlertDialog(
       title: Text(title(m)),
       content: SizedBox(width: 480, child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text((m['overview'] ?? '').toString()),
         Text('Rating: ${m['vote_average']} • ${m['release_date'] ?? m['first_air_date'] ?? ''}'),
         const SizedBox(height: 12),
-        FutureBuilder<Map<String, dynamic>>(future: getData('$kind/$id'), builder: (_, snap) {
+        FutureBuilder<Map<String, dynamic>>(future: detailFuture, builder: (_, snap) {
           if (snap.hasError) return const Text('Details unavailable');
           if (!snap.hasData) return const LinearProgressIndicator();
           final d = snap.data!;
@@ -1222,20 +1227,42 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
           ]);
         }),
         const SizedBox(height: 12), const Text('Where to watch in Morocco (JustWatch)'),
-        FutureBuilder<Map<String, dynamic>>(future: getData('$kind/$id/watch/providers'), builder: (_, snap) {
+        FutureBuilder<Map<String, dynamic>>(future: providerFuture, builder: (_, snap) {
           if (snap.hasError) return const Text('Providers unavailable');
           if (!snap.hasData) return const LinearProgressIndicator();
           final region = (snap.data!['results'] as Map?)?['MA'];
           if (region is! Map) return const Text('No provider listed for Morocco.');
+          final free = ['free', 'ads'].any((type) => region[type] is List && (region[type] as List).isNotEmpty);
+          final paid = ['flatrate', 'rent', 'buy'].any((type) => region[type] is List && (region[type] as List).isNotEmpty);
+          final link = region['link'];
           return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             for (final type in ['free', 'ads', 'flatrate', 'rent', 'buy'])
-              if (region[type] is List) Text('$type: ${(region[type] as List).map((p) => p['provider_name']).join(', ')}'),
-            if (region['link'] is String) SelectableText(region['link'] as String),
+              if (region[type] is List && (region[type] as List).isNotEmpty)
+                Text('${{'free': 'Free', 'ads': 'Free with ads', 'flatrate': 'Subscription', 'rent': 'Rent', 'buy': 'Buy'}[type]}: ${(region[type] as List).map((p) => p['provider_name']).join(', ')}'),
+            if (free && link is String) FilledButton.icon(onPressed: () => openExternal(link), icon: const Icon(Icons.open_in_new), label: const Text('WATCH FREE – options')),
+            if (!free) const Text('No free offer listed in Morocco.'),
+            if (paid && link is String) OutlinedButton(onPressed: () => openExternal(link), child: const Text('Paid viewing options')),
           ]);
         }),
-        const Text('Catalogue only. TMDB does not provide full video streams.'),
+        FutureBuilder<Map<String, dynamic>>(future: trailerFuture, builder: (_, snap) {
+          final rows = snap.data?['results'];
+          if (rows is! List) return const SizedBox.shrink();
+          final trailers = rows.whereType<Map<String, dynamic>>().where((v) => v['site'] == 'YouTube' && v['type'] == 'Trailer' && v['official'] == true && v['key'] is String).toList();
+          if (trailers.isEmpty) return const SizedBox.shrink();
+          final key = trailers.first['key'] as String;
+          return OutlinedButton.icon(onPressed: () => openExternal(Uri.https('www.youtube.com', '/watch', {'v': key}).toString()), icon: const Icon(Icons.play_arrow), label: const Text('TRAILER'));
+        }),
+        const Text('Availability from JustWatch. Opens viewing options in your browser, not a direct video. Offers may change.'),
       ]))), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
     ));
+  }
+  Future<void> openExternal(String link) async {
+    final uri = Uri.tryParse(link);
+    bool opened = false;
+    if (uri != null && uri.scheme == 'https' && ['www.themoviedb.org', 'themoviedb.org', 'www.youtube.com'].contains(uri.host)) {
+      try { opened = await launchUrl(uri, mode: LaunchMode.externalApplication); } catch (_) {}
+    }
+    if (!opened && mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not open browser.')));
   }
   void episodes(int id, dynamic season) {
     showDialog<void>(context: context, builder: (ctx) => AlertDialog(title: Text('Season $season'),
@@ -1251,10 +1278,12 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
     if (widget.apiKey.isEmpty) return const Center(child: Text('Enter your TMDB API key above.'));
     return Column(children: [
       const Text('This product uses the TMDB API but is not endorsed or certified by TMDB.', textAlign: TextAlign.center, style: TextStyle(fontSize: 10)),
+      if (widget.query.trim().isEmpty) FilterChip(label: const Text('Free in Morocco'), selected: freeOnly, onSelected: (v) { freeOnly = v; load(); }),
       if (widget.query.trim().isEmpty) SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
         ChoiceChip(label: const Text('All'), selected: genre == 0, onSelected: (_) { genre = 0; load(); }),
         ...genres.map((g) => ChoiceChip(label: Text('${g['name']}'), selected: genre == g['id'], onSelected: (_) { genre = g['id'] as int; load(); })),
       ])),
+      if (widget.query.trim().isNotEmpty && freeOnly) const Text('Search shows all titles; check free offers in details.'),
       if (busy) const LinearProgressIndicator(),
       if (error != null) TextButton(onPressed: () => load(), child: Text('$error Retry')),
       Expanded(child: GridView.builder(padding: const EdgeInsets.all(12), gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: widget.mobile ? 2 : 4, mainAxisExtent: 245, crossAxisSpacing: 12, mainAxisSpacing: 12), itemCount: items.length, itemBuilder: (_, i) {
