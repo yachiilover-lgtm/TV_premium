@@ -7,7 +7,7 @@ on:
       - main
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -37,29 +37,76 @@ jobs:
         run: |
           sed -i '/<application/i\    <uses-permission android:name="android.permission.INTERNET"/>' android/app/src/main/AndroidManifest.xml
 
+      - name: Restore Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > android/app/tv-premium.jks
+          chmod 600 android/app/tv-premium.jks
+
+      - name: Configure APK Signing
+        run: |
+          python3 <<'PY'
+          from pathlib import Path
+
+          path = Path("android/app/build.gradle.kts")
+
+          if not path.exists():
+              raise SystemExit("Gradle Kotlin configuration not found")
+
+          text = path.read_text()
+
+          old = "signingConfig = signingConfigs.getByName(\"debug\")"
+
+          if old not in text:
+              raise SystemExit("Default signing configuration not found")
+
+          text = text.replace(
+              "android {",
+              '''android {
+              signingConfigs {
+                  create("release") {
+                      storeFile = file("tv-premium.jks")
+                      storePassword = System.getenv("KEYSTORE_PASSWORD")
+                      keyAlias = System.getenv("KEY_ALIAS")
+                      keyPassword = System.getenv("KEY_PASSWORD")
+                  }
+              }
+          ''',
+              1
+          )
+
+          text = text.replace(
+              old,
+              'signingConfig = signingConfigs.getByName("release")'
+          )
+
+          path.write_text(text)
+          PY
+
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build APK
+      - name: Build Signed APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           flutter build apk --release \
             --build-number=${{ github.run_number }}
 
-      - name: Upload APK
+      - name: Verify APK Signature
+        run: |
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" verify --verbose --print-certs build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Upload Signed Test APK
         uses: actions/upload-artifact@v4
         with:
-          name: TV-PREMIUM-APK
+          name: TV-PREMIUM-SIGNED-TEST
           path: build/app/outputs/flutter-apk/app-release.apk
 
-      - name: Prepare APK
-        run: |
-          cp build/app/outputs/flutter-apk/app-release.apk TV-PREMIUM.apk
-
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: build-${{ github.run_number }}
-          name: TV PREMIUM - Build ${{ github.run_number }}
-          files: TV-PREMIUM.apk
-          make_latest: true
-          generate_release_notes: true
+      - name: Cleanup Keystore
+        if: always()
+        run: rm -f android/app/tv-premium.jks
