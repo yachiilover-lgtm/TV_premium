@@ -50,7 +50,7 @@ class _MainScreenState extends State<MainScreen> {
   final searchController = TextEditingController();
   void navigate(int i) {
     searchController.clear();
-    setState(() { selected = i; search = ''; movieGenre = 'All'; openOnly = false; });
+    setState(() { selected = i; search = ''; movieGenre = 'All'; openOnly = tmdbKey.isEmpty; });
   }
 
   String liveCategory = 'International';
@@ -214,8 +214,12 @@ class _MainScreenState extends State<MainScreen> {
           if (id is String && url is String && url.startsWith('https://')) logos.putIfAbsent(id, () => url);
         }
         final allowedById = <String, Set<String>>{};
+        final feedsById = <String, List<IPTVChannel>>{};
         for (final p in parsed) {
-          if (p.channelId.isNotEmpty) allowedById.putIfAbsent(p.channelId, () => <String>{}).add(p.url);
+          if (p.channelId.isNotEmpty) {
+            allowedById.putIfAbsent(p.channelId, () => <String>{}).add(p.url);
+            feedsById.putIfAbsent(p.channelId, () => []).add(p);
+          }
         }
         parsed = parsed.map((c) {
           final rows = streams[c.channelId] ?? [];
@@ -232,8 +236,12 @@ class _MainScreenState extends State<MainScreen> {
             final url = r['url'];
             if (url is String && url != c.url && url.startsWith('https://') && allowed.contains(url)) {
               alternatives.add(IPTVChannel(name: c.name, group: c.group, url: url, headers: headersFor(r)));
-              if (alternatives.length == 2) break;
+              if (alternatives.length == 4) break;
             }
+          }
+          for (final other in (feedsById[c.channelId] ?? <IPTVChannel>[]).where((p) => p.url != c.url)) {
+            if (alternatives.length >= 4) break;
+            if (!alternatives.any((a) => a.url == other.url)) alternatives.add(other);
           }
           return IPTVChannel(name: c.name, group: c.group, url: c.url, channelId: c.channelId,
             logo: logos[c.channelId] ?? c.logo, headers: {...c.headers, if (primary != null) ...headersFor(primary)}, alternatives: alternatives);
@@ -385,7 +393,7 @@ class _MainScreenState extends State<MainScreen> {
           ),
           const SizedBox(height: 8),
           const Text(
-            'Version 4.8',
+            'Version 4.9',
             style: TextStyle(color: Colors.white54),
           ),
         ],
@@ -753,13 +761,19 @@ class _MainScreenState extends State<MainScreen> {
     ));
     if (!mounted || key == null) return;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('tmdbKey', key);
-    if (mounted) setState(() => tmdbKey = key);
+    final saved = await prefs.setString('tmdbKey', key);
+    if (!mounted) return;
+    if (!saved) { showMessage('Could not save TMDB key.'); return; }
+    setState(() { tmdbKey = key; openOnly = key.isEmpty; });
   }
 
   Widget catalogPage(bool mobile, bool tv) {
-    if (openOnly) return Column(children: [
-      TextButton(onPressed: () => setState(() => openOnly = false), child: const Text('Back to TMDB catalogue')),
+    if (openOnly || tmdbKey.isEmpty) return Column(children: [
+      Wrap(alignment: WrapAlignment.center, children: [
+        TextButton(onPressed: configureTmdb, child: const Text('TMDB key')),
+        TextButton(onPressed: tmdbKey.isEmpty ? null : () => setState(() => openOnly = false), child: const Text('TMDB catalogue')),
+        TextButton(onPressed: () => launchUrl(Uri.https('watch.plex.tv', tv ? '/tv' : '/movies'), mode: LaunchMode.externalApplication), child: const Text('Plex – free options')),
+      ]),
       Expanded(child: tv ? seriesPage(mobile) : moviesPage(mobile)),
     ]);
     return Column(children: [
@@ -779,7 +793,7 @@ class _MainScreenState extends State<MainScreen> {
     return Padding(
       padding: EdgeInsets.all(mobile ? 16 : 28),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [Expanded(child: pageTitle('Movies')), IconButton(tooltip: 'Reset filters', onPressed: () => navigate(2), icon: const Icon(Icons.refresh))]),
+        Row(children: [Expanded(child: pageTitle('Movies')), IconButton(tooltip: 'Reset filters', onPressed: () { searchController.clear(); setState(() { search = ''; movieGenre = 'All'; }); }, icon: const Icon(Icons.refresh))]),
         const Text('Open films by Blender Foundation', style: TextStyle(color: Colors.white54)),
         SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children:
           ['All', 'Animation', 'Comedy', 'Fantasy', 'Sci-Fi'].map((g) => Padding(
@@ -833,7 +847,7 @@ class _MainScreenState extends State<MainScreen> {
     return Padding(
       padding: EdgeInsets.all(mobile ? 16 : 28),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [Expanded(child: pageTitle('Series')), IconButton(tooltip: 'Reset filters', onPressed: () => navigate(3), icon: const Icon(Icons.refresh))]), const SizedBox(height: 12),
+        Row(children: [Expanded(child: pageTitle('Series')), IconButton(tooltip: 'Reset filters', onPressed: () { searchController.clear(); setState(() => search = ''); }, icon: const Icon(Icons.refresh))]), const SizedBox(height: 12),
         Expanded(child: !matches ? emptyState('No series found') : ListView(children: [
           Material(color: panel, borderRadius: BorderRadius.circular(15),
             clipBehavior: Clip.antiAlias, child: InkWell(onTap: showSeries,
@@ -926,7 +940,7 @@ class _MainScreenState extends State<MainScreen> {
           settingTile(
             Icons.info_outline,
             'About TV PREMIUM',
-            'Version 4.8',
+            'Version 4.9',
           ),
           const SizedBox(height: 20),
           ElevatedButton.icon(
@@ -1054,6 +1068,8 @@ class ChannelPlayerPage extends StatefulWidget {
 class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
   VideoPlayerController? controller;
   String? error;
+  int sourceIndex = 0;
+  String playbackStatus = '';
   bool loading = true, full = false;
   double volume = 1, previousVolume = 1;
   int request = 0;
@@ -1075,8 +1091,11 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
     final old = controller;
     setState(() { controller = null; loading = true; error = null; });
     await old?.dispose();
-    for (final candidate in [item, ...item.alternatives]) {
+    final candidates = [item, ...item.alternatives];
+    for (int attempt = 0; attempt < candidates.length; attempt++) {
+      final candidate = candidates[(sourceIndex + attempt) % candidates.length];
       if (!mounted || id != request) return;
+      setState(() => playbackStatus = 'Trying source ${attempt + 1}/${candidates.length}');
       VideoPlayerController? pending;
       try {
         final next = VideoPlayerController.networkUrl(Uri.parse(candidate.url), httpHeaders: candidate.headers);
@@ -1086,7 +1105,7 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
         await next.setVolume(volume);
         await next.play();
         if (!mounted || id != request) { await next.dispose(); return; }
-        setState(() { controller = next; loading = false; });
+        setState(() { controller = next; loading = false; sourceIndex = (sourceIndex + attempt) % candidates.length; });
         return;
       } catch (_) {
         try { await pending?.dispose(); } catch (_) {}
@@ -1098,6 +1117,7 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
   void change(int delta) {
     if (queue.length < 2) return;
     index = (index + delta + queue.length) % queue.length;
+    sourceIndex = 0;
     initializePlayer();
   }
   void setVolume(double v) {
@@ -1121,15 +1141,17 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
     return Scaffold(backgroundColor: Colors.black,
       appBar: full ? null : AppBar(title: Text(current.name, overflow: TextOverflow.ellipsis)),
       body: SafeArea(child: Column(children: [
-        Expanded(child: Center(child: loading ? const CircularProgressIndicator() : error != null ?
+        Expanded(child: Center(child: loading ? Column(mainAxisSize: MainAxisSize.min, children: [const CircularProgressIndicator(), const SizedBox(height: 12), Text(playbackStatus)]) : error != null ?
           SingleChildScrollView(padding: const EdgeInsets.all(20), child: Column(mainAxisSize: MainAxisSize.min, children: [
             const Icon(Icons.error_outline, color: Colors.orange, size: 48),
-            const Text('Playback failed. Retry or choose another item.'),
+            const Text('Playback failed. Source may be offline, restricted or unsupported.'),
+            if (vod) TextButton(onPressed: () => launchUrl(Uri.https(current.group.startsWith('Series') ? 'morevnaproject.org' : 'studio.blender.org', current.group.startsWith('Series') ? '/pepper-and-carrot/' : '/films/'), mode: LaunchMode.externalApplication), child: const Text('Open official source website')),
             Text(error!, maxLines: 5, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
             TextButton(onPressed: initializePlayer, child: const Text('Retry')),
           ])) : p == null ? const Text('No video') : AspectRatio(aspectRatio: p.value.aspectRatio > 0 ? p.value.aspectRatio : 16/9, child: VideoPlayer(p)))),
         if (p != null) ValueListenableBuilder<VideoPlayerValue>(valueListenable: p, builder: (_, v, __) => Column(mainAxisSize: MainAxisSize.min, children: [
-          if (v.hasError) Text(v.errorDescription ?? 'Playback error', maxLines: 2),
+          if (v.hasError) TextButton(onPressed: () { sourceIndex = (sourceIndex + 1) % (current.alternatives.length + 1); initializePlayer(); }, child: const Text('Playback error – retry / next source')),
+           if (v.isBuffering) const LinearProgressIndicator(),
           if (vod && v.duration.inMilliseconds > 0) VideoProgressIndicator(p, allowScrubbing: true, padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8)),
           IconButton(tooltip: 'Play / Pause', onPressed: () { if (v.isPlaying) { p.pause(); } else { p.play(); } }, icon: Icon(v.isPlaying ? Icons.pause_circle : Icons.play_circle, size: 40)),
         ])),
@@ -1138,6 +1160,7 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
           IconButton(tooltip: 'Mute', onPressed: () { if (volume > 0) { previousVolume = volume; setVolume(0); } else { setVolume(previousVolume); } }, icon: Icon(volume == 0 ? Icons.volume_off : Icons.volume_up)),
           Flexible(child: SizedBox(width: 180, child: Slider(value: volume, onChanged: setVolume))),
           IconButton(tooltip: 'Next', onPressed: queue.length > 1 ? () => change(1) : null, icon: const Icon(Icons.skip_next)),
+          IconButton(tooltip: 'Next stream source', onPressed: current.alternatives.isEmpty ? null : () { sourceIndex = (sourceIndex + 1) % (current.alternatives.length + 1); initializePlayer(); }, icon: const Icon(Icons.swap_horiz)),
           IconButton(tooltip: 'Full screen', onPressed: toggleFull, icon: Icon(full ? Icons.fullscreen_exit : Icons.fullscreen)),
         ]),
       ])),
@@ -1197,8 +1220,8 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
       final rows = List<Map<String, dynamic>>.from(data['results'] as List);
       if (!mounted || id != request) return;
       setState(() { items.addAll(rows); page = nextPage; total = (data['total_pages'] as num?)?.toInt() ?? 1; busy = false; });
-    } catch (_) {
-      if (mounted && id == request) setState(() { busy = false; error = 'TMDB unavailable. Check API key and connection.'; });
+    } catch (e) {
+      if (mounted && id == request) setState(() { busy = false; error = e.toString().contains('HTTP 401') ? 'Invalid TMDB API key (401).' : 'TMDB unavailable. Check connection and retry.'; });
     }
   }
   String title(Map<String, dynamic> m) => (m['title'] ?? m['name'] ?? 'Unknown').toString();
@@ -1294,6 +1317,7 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
           const Text('Details / Where to watch', style: TextStyle(color: blue, fontSize: 11)),
         ])));
       })),
+      if (!busy && error == null && items.isEmpty) const Padding(padding: EdgeInsets.all(12), child: Text('No titles found. Try another filter or Open films / series.')),
       if (!busy && page < total && page < 500) TextButton(onPressed: () => load(more: true), child: const Text('Load more')),
     ]);
   }
