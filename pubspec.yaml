@@ -1,7 +1,8 @@
 name: tv_premium
-description: TV Premium - Android TV Streaming App
+description: TV Premium V5.0 - Android TV Streaming App
 publish_to: 'none'
-version: 1.0.0+1
+
+version: 5.0.0+1
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -9,11 +10,13 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+
   cupertino_icons: ^1.0.8
   video_player: ^2.10.0
   shared_preferences: ^2.5.3
   http: ^1.2.2
   url_launcher: ^6.3.1
+  webview_flutter: ^4.10.0
 
 dev_dependencies:
   flutter_test:
