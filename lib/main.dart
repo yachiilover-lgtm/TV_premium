@@ -1503,6 +1503,29 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
   }
   String title(Map<String, dynamic> m) => (m['title'] ?? m['name'] ?? 'Unknown').toString();
 
+  IPTVChannel? findMovieSource(Map<String, dynamic> movie) {
+    final movieTitle = (movie['title'] ?? movie['original_title'] ?? '').toString().trim();
+    if (movieTitle.isEmpty) return null;
+    String normalize(String value) => value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+    final expectedTitle = normalize(movieTitle);
+    if (expectedTitle.isEmpty) return null;
+    final releaseDate = (movie['release_date'] ?? '').toString();
+    final year = releaseDate.length >= 4 ? releaseDate.substring(0, 4) : '';
+    for (final channel in widget.playlistItems) {
+      final group = channel.group.toLowerCase();
+      final path = Uri.tryParse(channel.url)?.path.toLowerCase() ?? '';
+      final isSeries = RegExp(r'\b(series|tv shows|episodes)\b').hasMatch(group) || RegExp(r'\bs\d{1,2}e\d{1,3}\b', caseSensitive: false).hasMatch(channel.name);
+      final isMovie = RegExp(r'\b(movies|films|vod|cinema)\b').hasMatch(group) || RegExp(r'\.(mp4|mkv|webm|mov)$').hasMatch(path);
+      if (isSeries || !isMovie) continue;
+      final candidate = normalize(channel.name);
+      if (!candidate.contains(expectedTitle)) continue;
+      final sourceYear = RegExp(r'\b(19|20)\d{2}\b').firstMatch(channel.name)?.group(0);
+      if (year.isNotEmpty && sourceYear != null && sourceYear != year) continue;
+      return channel;
+    }
+    return null;
+  }
+
   IPTVChannel? findEpisodeSource(String seriesTitle, int season, int episode) {
     if (season < 0 || episode < 1) return null;
     String normalize(String value) => value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
@@ -1525,6 +1548,7 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
   Future<void> details(Map<String, dynamic> m) async {
     final id = m['id'];
     if (id is! int) return;
+    final movieSource = widget.tv ? null : findMovieSource(m);
     final detailFuture = getData('$kind/$id');
     final providerFuture = getData('$kind/$id/watch/providers');
     final trailerFuture = getData('$kind/$id/videos');
@@ -1533,6 +1557,14 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
       content: SizedBox(width: 480, child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text((m['overview'] ?? '').toString()),
         Text('Rating: ${m['vote_average']} • ${m['release_date'] ?? m['first_air_date'] ?? ''}'),
+        if (movieSource != null) Padding(padding: const EdgeInsets.only(top: 12), child: FilledButton.icon(
+          onPressed: () {
+            Navigator.pop(ctx);
+            Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChannelPlayerPage(channel: movieSource, queue: [movieSource], onDemand: true)));
+          },
+          icon: const Icon(Icons.play_arrow), label: const Text('PLAY FROM MY PLAYLIST'),
+        )),
+        if (!widget.tv && movieSource == null) const Padding(padding: EdgeInsets.only(top: 8), child: Text('No matching movie stream found in your playlists. Add an authorized M3U VOD source to enable playback.')),
         const SizedBox(height: 12),
         FutureBuilder<Map<String, dynamic>>(future: detailFuture, builder: (_, snap) {
           if (snap.hasError) return const Text('Details unavailable');
