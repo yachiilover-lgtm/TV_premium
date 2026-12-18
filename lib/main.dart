@@ -73,6 +73,8 @@ class _MainScreenState extends State<MainScreen> {
   String epgSourceUrl = '';
   EpgGuide? epgGuide;
   bool loadingEpg = false;
+  int _epgRequest = 0;
+  Timer? _epgRefreshTimer;
   bool openOnly = false;
   Map<String, String> get sources => {
     ...playlists,
@@ -135,20 +137,24 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   Future<void> loadEpg() async {
-    if (epgSourceUrl.isEmpty) {
-      if (mounted) setState(() => epgGuide = null);
+    final request = ++_epgRequest;
+    final source = epgSourceUrl;
+    if (source.isEmpty) {
+      if (mounted) setState(() { epgGuide = null; loadingEpg = false; });
       return;
     }
     if (mounted) setState(() => loadingEpg = true);
     final service = EpgService();
     try {
-      final guide = await service.loadFromUrl(epgSourceUrl);
-      if (mounted) setState(() => epgGuide = guide);
-    } catch (error) {
-      if (mounted) showMessage('EPG could not be loaded. Check the XMLTV URL.');
+      final guide = await service.loadFromUrl(source);
+      if (mounted && request == _epgRequest) setState(() => epgGuide = guide);
+    } catch (_) {
+      if (mounted && request == _epgRequest) {
+        showMessage('EPG could not be loaded. Check the XMLTV URL.');
+      }
     } finally {
       service.dispose();
-      if (mounted) setState(() => loadingEpg = false);
+      if (mounted && request == _epgRequest) setState(() => loadingEpg = false);
     }
   }
 
@@ -169,7 +175,8 @@ class _MainScreenState extends State<MainScreen> {
       showMessage('Enter a valid HTTP or HTTPS XMLTV URL.');
       return;
     }
-    setState(() { epgSourceUrl = value; epgGuide = null; });
+    _epgRequest++;
+    setState(() { epgSourceUrl = value; epgGuide = null; loadingEpg = false; });
     try {
       final prefs = _prefs ?? await SharedPreferences.getInstance();
       await prefs.setString('epgSourceUrl', value);
@@ -206,6 +213,8 @@ class _MainScreenState extends State<MainScreen> {
   @override
   void dispose() {
     _refreshTimer?.cancel();
+    _epgRefreshTimer?.cancel();
+    _epgRequest++;
     searchController.dispose();
     super.dispose();
   }
@@ -236,6 +245,9 @@ class _MainScreenState extends State<MainScreen> {
     super.initState();
     restorePreferences();
     loadChannels();
+    _epgRefreshTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted && selected == 1 && epgGuide != null) setState(() {});
+    });
     _refreshTimer = Timer.periodic(const Duration(minutes: 30), (_) {
       if (mounted && selected == 1 && !loadingChannels) loadChannels();
     });
