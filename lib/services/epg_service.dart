@@ -132,21 +132,34 @@ class EpgService {
       throw FormatException('Invalid XMLTV date: $value');
     }
 
-    final wallTime = DateTime.utc(
-      int.parse(match.group(1)!),
-      int.parse(match.group(2)!),
-      int.parse(match.group(3)!),
-      int.parse(match.group(4)!),
-      int.parse(match.group(5)!),
-      int.parse(match.group(6)!),
-    );
+    final year = int.parse(match.group(1)!);
+    final month = int.parse(match.group(2)!);
+    final day = int.parse(match.group(3)!);
+    final hour = int.parse(match.group(4)!);
+    final minute = int.parse(match.group(5)!);
+    final second = int.parse(match.group(6)!);
+    final wallTime = DateTime.utc(year, month, day, hour, minute, second);
+
+    // DateTime.utc normalizes out-of-range values (for example, day 32).
+    // Reject invalid XMLTV calendar/time fields instead of silently shifting
+    // programme times into another day or month.
+    if (wallTime.year != year ||
+        wallTime.month != month ||
+        wallTime.day != day ||
+        wallTime.hour != hour ||
+        wallTime.minute != minute ||
+        wallTime.second != second) {
+      throw FormatException('Invalid XMLTV date: $value');
+    }
 
     final sign = match.group(7);
     if (sign == null) return wallTime;
-    final offset = Duration(
-      hours: int.parse(match.group(8)!),
-      minutes: int.parse(match.group(9)!),
-    );
+    final offsetHours = int.parse(match.group(8)!);
+    final offsetMinutes = int.parse(match.group(9)!);
+    if (offsetHours > 23 || offsetMinutes > 59) {
+      throw FormatException('Invalid XMLTV timezone offset: $value');
+    }
+    final offset = Duration(hours: offsetHours, minutes: offsetMinutes);
     return sign == '+' ? wallTime.subtract(offset) : wallTime.add(offset);
   }
 
