@@ -59,7 +59,7 @@ class _MainScreenState extends State<MainScreen> {
     setState(() { selected = i; search = ''; movieGenre = 'All'; openOnly = tmdbKey.isEmpty; });
   }
 
-  String liveCategory = 'International';
+  String liveCategory = 'FreecastHub';
   String liveGroup = 'All';
   bool favoritesOnly = false;
   int _loadRequest = 0;
@@ -232,21 +232,24 @@ class _MainScreenState extends State<MainScreen> {
   List<IPTVChannel> liveChannels = [];
 
   static const Map<String, String> playlists = {
+    // Default sources: public playlists intended for free-to-air / openly published streams.
+    'FreecastHub': 'https://raw.githubusercontent.com/freecasthub/public-iptv/main/playlist.m3u',
+    'Nexonic Verified': 'https://nexonic-technologies.github.io/nexonic-iptv/playlists/verified.m3u',
+    'Morocco': 'https://iptv-org.github.io/iptv/countries/ma.m3u',
+    'Arabic': 'https://iptv-org.github.io/iptv/languages/ara.m3u',
+    'News': 'https://iptv-org.github.io/iptv/categories/news.m3u',
+    'Sports': 'https://iptv-org.github.io/iptv/categories/sports.m3u',
+    'International': 'https://iptv-org.github.io/iptv/index.m3u',
+    'Free-TV': 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8',
     'Algeria': 'https://iptv-org.github.io/iptv/countries/dz.m3u',
     'Tunisia': 'https://iptv-org.github.io/iptv/countries/tn.m3u',
     'Egypt': 'https://iptv-org.github.io/iptv/countries/eg.m3u',
     'Spain': 'https://iptv-org.github.io/iptv/countries/es.m3u',
     'UK': 'https://iptv-org.github.io/iptv/countries/uk.m3u',
-    'Morocco': 'https://iptv-org.github.io/iptv/countries/ma.m3u',
     'France': 'https://iptv-org.github.io/iptv/countries/fr.m3u',
-    'News': 'https://iptv-org.github.io/iptv/categories/news.m3u',
     'Kids': 'https://iptv-org.github.io/iptv/categories/kids.m3u',
     'Music': 'https://iptv-org.github.io/iptv/categories/music.m3u',
-    'Sports': 'https://iptv-org.github.io/iptv/categories/sports.m3u',
     'French': 'https://iptv-org.github.io/iptv/languages/fra.m3u',
-    'Arabic': 'https://iptv-org.github.io/iptv/languages/ara.m3u',
-    'International': 'https://iptv-org.github.io/iptv/index.m3u',
-    'Free-TV': 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8',
   };
 
   @override
