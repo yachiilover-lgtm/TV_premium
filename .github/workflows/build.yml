@@ -38,25 +38,38 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          import re
+          import xml.etree.ElementTree as ET
 
           path = Path("android/app/src/main/AndroidManifest.xml")
-          manifest = path.read_text(encoding="utf-8")
+          android = "{http://schemas.android.com/apk/res/android}"
+          ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
+          tree = ET.parse(path)
+          root = tree.getroot()
+          app = root.find("application")
+          if app is None:
+              raise SystemExit("Generated manifest has no application element.")
 
-          feature = '<uses-feature android:name="android.hardware.touchscreen" android:required="false" />'
-          if "android.hardware.touchscreen" not in manifest:
-              manifest, count = re.subn(r"(<application\\b)", feature + r"\\n    \\1", manifest, count=1)
-              if count != 1:
-                  raise SystemExit("Could not locate application element in generated manifest.")
+          if not any(node.get(android + "name") == "android.hardware.touchscreen" for node in root.findall("uses-feature")):
+              ET.SubElement(root, "uses-feature", {
+                  android + "name": "android.hardware.touchscreen",
+                  android + "required": "false",
+              })
 
-          leanback = '<category android:name="android.intent.category.LEANBACK_LAUNCHER" />'
-          if "android.intent.category.LEANBACK_LAUNCHER" not in manifest:
-              launcher_pattern = r'<category\\b(?=[^>]*android:name=["\\']android\\.intent\\.category\\.LAUNCHER["\\'])[^>]*/>'
-              manifest, count = re.subn(launcher_pattern, lambda match: match.group(0) + "\\n                " + leanback, manifest, count=1)
-              if count != 1:
-                  raise SystemExit("Could not locate LAUNCHER category in generated manifest.")
+          launcher_found = False
+          leanback_name = "android.intent.category.LEANBACK_LAUNCHER"
+          launcher_name = "android.intent.category.LAUNCHER"
+          for intent_filter in app.findall(".//intent-filter"):
+              categories = intent_filter.findall("category")
+              names = [node.get(android + "name") for node in categories]
+              if launcher_name in names:
+                  launcher_found = True
+                  if leanback_name not in names:
+                      ET.SubElement(intent_filter, "category", {android + "name": leanback_name})
 
-          path.write_text(manifest, encoding="utf-8")
+          if not launcher_found:
+              raise SystemExit("Generated manifest has no LAUNCHER intent category.")
+
+          tree.write(path, encoding="utf-8", xml_declaration=True)
           print("Android TV Leanback launcher configured.")
           PY
 
