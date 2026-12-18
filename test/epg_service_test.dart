@@ -46,6 +46,25 @@ void main() {
       expect(guide.nextProgramme('news', now)?.title, 'World Report');
     });
 
+
+    test('ignores impossible calendar dates instead of normalizing them', () {
+      final guide = EpgService().parse(
+        '<tv><programme channel="news" start="20261340090000 +0000" '
+        'stop="20261340100000 +0000"><title>Impossible date</title>'
+        '</programme></tv>',
+      );
+      expect(guide.programmes, isEmpty);
+    });
+
+    test('ignores invalid timezone offsets', () {
+      final guide = EpgService().parse(
+        '<tv><programme channel="news" start="20261218090000 +0160" '
+        'stop="20261218100000 +0160"><title>Invalid offset</title>'
+        '</programme></tv>',
+      );
+      expect(guide.programmes, isEmpty);
+    });
+
     test('ignores programmes with malformed timestamps', () {
       final guide = EpgService().parse(
         '<tv><programme channel="news" start="bad" stop="bad">'
