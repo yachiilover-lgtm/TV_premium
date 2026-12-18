@@ -232,24 +232,54 @@ class _MainScreenState extends State<MainScreen> {
   List<IPTVChannel> liveChannels = [];
 
   static const Map<String, String> playlists = {
-    // Default sources: public playlists intended for free-to-air / openly published streams.
-    'FreecastHub': 'https://raw.githubusercontent.com/freecasthub/public-iptv/main/playlist.m3u',
-    'Nexonic Verified': 'https://nexonic-technologies.github.io/nexonic-iptv/playlists/verified.m3u',
+    // Public IPTV-org indexes: one combined list and grouped indexes.
+    'IPTV-org • All channels': 'https://iptv-org.github.io/iptv/index.m3u',
+    'IPTV-org • By country': 'https://iptv-org.github.io/iptv/index.country.m3u',
+    'IPTV-org • By category': 'https://iptv-org.github.io/iptv/index.category.m3u',
+    'IPTV-org • By language': 'https://iptv-org.github.io/iptv/index.language.m3u',
+    // Country playlists.
     'Morocco': 'https://iptv-org.github.io/iptv/countries/ma.m3u',
-    'Arabic': 'https://iptv-org.github.io/iptv/languages/ara.m3u',
-    'News': 'https://iptv-org.github.io/iptv/categories/news.m3u',
-    'Sports': 'https://iptv-org.github.io/iptv/categories/sports.m3u',
-    'International': 'https://iptv-org.github.io/iptv/index.m3u',
-    'Free-TV': 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8',
     'Algeria': 'https://iptv-org.github.io/iptv/countries/dz.m3u',
     'Tunisia': 'https://iptv-org.github.io/iptv/countries/tn.m3u',
     'Egypt': 'https://iptv-org.github.io/iptv/countries/eg.m3u',
     'Spain': 'https://iptv-org.github.io/iptv/countries/es.m3u',
     'UK': 'https://iptv-org.github.io/iptv/countries/uk.m3u',
     'France': 'https://iptv-org.github.io/iptv/countries/fr.m3u',
-    'Kids': 'https://iptv-org.github.io/iptv/categories/kids.m3u',
-    'Music': 'https://iptv-org.github.io/iptv/categories/music.m3u',
+    // Category playlists published by IPTV-org. "XXX" is intentionally excluded.
+    'Category • Auto': 'https://iptv-org.github.io/iptv/categories/auto.m3u',
+    'Category • Business': 'https://iptv-org.github.io/iptv/categories/business.m3u',
+    'Category • Classic': 'https://iptv-org.github.io/iptv/categories/classic.m3u',
+    'Category • Comedy': 'https://iptv-org.github.io/iptv/categories/comedy.m3u',
+    'Category • Documentary': 'https://iptv-org.github.io/iptv/categories/documentary.m3u',
+    'Category • Education': 'https://iptv-org.github.io/iptv/categories/education.m3u',
+    'Category • Entertainment': 'https://iptv-org.github.io/iptv/categories/entertainment.m3u',
+    'Category • Family': 'https://iptv-org.github.io/iptv/categories/family.m3u',
+    'Category • Fashion': 'https://iptv-org.github.io/iptv/categories/fashion.m3u',
+    'Category • Food': 'https://iptv-org.github.io/iptv/categories/food.m3u',
+    'Category • General': 'https://iptv-org.github.io/iptv/categories/general.m3u',
+    'Category • Health': 'https://iptv-org.github.io/iptv/categories/health.m3u',
+    'Category • History': 'https://iptv-org.github.io/iptv/categories/history.m3u',
+    'Category • Hobby': 'https://iptv-org.github.io/iptv/categories/hobby.m3u',
+    'Category • Kids': 'https://iptv-org.github.io/iptv/categories/kids.m3u',
+    'Category • Legislative': 'https://iptv-org.github.io/iptv/categories/legislative.m3u',
+    'Category • Lifestyle': 'https://iptv-org.github.io/iptv/categories/lifestyle.m3u',
+    'Category • Local': 'https://iptv-org.github.io/iptv/categories/local.m3u',
+    'Category • Movies': 'https://iptv-org.github.io/iptv/categories/movies.m3u',
+    'Category • Music': 'https://iptv-org.github.io/iptv/categories/music.m3u',
+    'Category • News': 'https://iptv-org.github.io/iptv/categories/news.m3u',
+    'Category • Religious': 'https://iptv-org.github.io/iptv/categories/religious.m3u',
+    'Category • Shop': 'https://iptv-org.github.io/iptv/categories/shop.m3u',
+    'Category • Sport': 'https://iptv-org.github.io/iptv/categories/sport.m3u',
+    'Category • Travel': 'https://iptv-org.github.io/iptv/categories/travel.m3u',
+    'Category • Weather': 'https://iptv-org.github.io/iptv/categories/weather.m3u',
+    'Category • Other': 'https://iptv-org.github.io/iptv/categories/other.m3u',
+    // Language playlists.
+    'Arabic': 'https://iptv-org.github.io/iptv/languages/ara.m3u',
     'French': 'https://iptv-org.github.io/iptv/languages/fra.m3u',
+    // Additional public playlist providers retained from the previous build.
+    'FreecastHub': 'https://raw.githubusercontent.com/freecasthub/public-iptv/main/playlist.m3u',
+    'Nexonic Verified': 'https://nexonic-technologies.github.io/nexonic-iptv/playlists/verified.m3u',
+    'Free-TV': 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8',
   };
 
   @override
