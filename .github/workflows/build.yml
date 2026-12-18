@@ -38,18 +38,26 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import re
+
           path = Path("android/app/src/main/AndroidManifest.xml")
-          manifest = path.read_text()
-          feature = '    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />'
-          if feature not in manifest:
-              manifest = manifest.replace('    <application', feature + '\n    <application', 1)
-          launcher = '<category android:name="android.intent.category.LAUNCHER" />'
+          manifest = path.read_text(encoding="utf-8")
+
+          feature = '<uses-feature android:name="android.hardware.touchscreen" android:required="false" />'
+          if "android.hardware.touchscreen" not in manifest:
+              manifest, count = re.subn(r"(<application\\b)", feature + r"\\n    \\1", manifest, count=1)
+              if count != 1:
+                  raise SystemExit("Could not locate application element in generated manifest.")
+
           leanback = '<category android:name="android.intent.category.LEANBACK_LAUNCHER" />'
-          if leanback not in manifest:
-              if launcher not in manifest:
-                  raise SystemExit("Could not find Android launcher category to add Leanback support.")
-              manifest = manifest.replace(launcher, launcher + '\n                ' + leanback, 1)
-          path.write_text(manifest)
+          if "android.intent.category.LEANBACK_LAUNCHER" not in manifest:
+              launcher_pattern = r'<category\\b(?=[^>]*android:name=["\\']android\\.intent\\.category\\.LAUNCHER["\\'])[^>]*/>'
+              manifest, count = re.subn(launcher_pattern, lambda match: match.group(0) + "\\n                " + leanback, manifest, count=1)
+              if count != 1:
+                  raise SystemExit("Could not locate LAUNCHER category in generated manifest.")
+
+          path.write_text(manifest, encoding="utf-8")
+          print("Android TV Leanback launcher configured.")
           PY
 
       - name: Add Internet Permission
