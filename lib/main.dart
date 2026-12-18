@@ -896,7 +896,7 @@ class _MainScreenState extends State<MainScreen> {
         TextButton(onPressed: configureTmdb, child: const Text('TMDB key')),
         TextButton(onPressed: () => setState(() => openOnly = true), child: const Text('Open films / series')),
       ]),
-      Expanded(child: TmdbCatalog(key: ValueKey('${tv}_$tmdbKey'), apiKey: tmdbKey, tv: tv, query: search, mobile: mobile)),
+      Expanded(child: TmdbCatalog(key: ValueKey('${tv}_$tmdbKey'), apiKey: tmdbKey, tv: tv, query: search, mobile: mobile, playlistItems: vodSources.values.expand((items) => items).toList())),
     ]);
   }
 
@@ -1433,7 +1433,8 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
 class TmdbCatalog extends StatefulWidget {
   final String apiKey, query;
   final bool tv, mobile;
-  const TmdbCatalog({super.key, required this.apiKey, required this.query, required this.tv, required this.mobile});
+  final List<IPTVChannel> playlistItems;
+  const TmdbCatalog({super.key, required this.apiKey, required this.query, required this.tv, required this.mobile, required this.playlistItems});
   @override
   State<TmdbCatalog> createState() => _TmdbCatalogState();
 }
@@ -1486,6 +1487,26 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
     }
   }
   String title(Map<String, dynamic> m) => (m['title'] ?? m['name'] ?? 'Unknown').toString();
+
+  IPTVChannel? findEpisodeSource(String seriesTitle, int season, int episode) {
+    if (season < 0 || episode < 1) return null;
+    String normalize(String value) => value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+    final words = normalize(seriesTitle).split(' ').where((word) => word.length > 2).toList();
+    if (words.isEmpty) return null;
+    final episodePatterns = [
+      RegExp(r'\\bs0*' + season.toString() + r'e0*' + episode.toString() + r'\\b', caseSensitive: false),
+      RegExp(r'\\b' + season.toString() + r'x0*' + episode.toString() + r'\\b', caseSensitive: false),
+      RegExp(r'\\bseason\\s+0*' + season.toString() + r'\\s+episode\\s+0*' + episode.toString() + r'\\b', caseSensitive: false),
+    ];
+    for (final channel in widget.playlistItems) {
+      final metadata = '${channel.name} ${channel.group}';
+      final normalized = normalize(metadata);
+      if (!words.every((word) => normalized.contains(word))) continue;
+      if (episodePatterns.any((pattern) => pattern.hasMatch(metadata))) return channel;
+    }
+    return null;
+  }
+
   Future<void> details(Map<String, dynamic> m) async {
     final id = m['id'];
     if (id is! int) return;
@@ -1506,7 +1527,7 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
           return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (seasons is List) ...seasons.whereType<Map<String, dynamic>>().map((season) => ExpansionTile(
               title: Text('${season['name']} (${season['episode_count']} episodes)'),
-              children: [TextButton(onPressed: () => episodes(id, season['season_number']), child: const Text('View episodes'))],
+              children: [TextButton(onPressed: () => episodes(id, season['season_number'], title(m)), child: const Text('View episodes'))],
             )),
           ]);
         }),
@@ -1548,13 +1569,29 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
     }
     if (!opened && mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not open browser.')));
   }
-  void episodes(int id, dynamic season) {
-    showDialog<void>(context: context, builder: (ctx) => AlertDialog(title: Text('Season $season'),
-      content: SizedBox(width: 480, child: FutureBuilder<Map<String, dynamic>>(future: getData('tv/$id/season/$season'), builder: (_, snap) {
+  void episodes(int id, dynamic season, String seriesTitle) {
+    final seasonNumber = season is num ? season.toInt() : int.tryParse('$season') ?? 0;
+    showDialog<void>(context: context, builder: (ctx) => AlertDialog(title: Text('Season $seasonNumber'),
+      content: SizedBox(width: 480, child: FutureBuilder<Map<String, dynamic>>(future: getData('tv/$id/season/$seasonNumber'), builder: (_, snap) {
         if (snap.hasError) return const Text('Episodes unavailable');
         if (!snap.hasData) return const LinearProgressIndicator();
         final rows = snap.data!['episodes'] as List? ?? [];
-        return SingleChildScrollView(child: Column(children: rows.map((e) => ListTile(title: Text('${e['episode_number']}. ${e['name']}'), subtitle: Text((e['overview'] ?? '').toString()))).toList()));
+        if (rows.isEmpty) return const Text('No episodes listed for this season.');
+        return SingleChildScrollView(child: Column(children: rows.map((raw) {
+          final episode = raw as Map<String, dynamic>;
+          final number = (episode['episode_number'] as num?)?.toInt() ?? 0;
+          final source = findEpisodeSource(seriesTitle, seasonNumber, number);
+          return ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('$number. ${episode['name'] ?? 'Episode'}'),
+            subtitle: Text(source != null ? 'Matching playlist stream found' : 'No matching stream in your playlists'),
+            trailing: Icon(source != null ? Icons.play_circle_fill : Icons.info_outline, color: source != null ? blue : Colors.white38),
+            onTap: source == null ? null : () {
+              Navigator.pop(ctx);
+              Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChannelPlayerPage(channel: source, queue: [source], onDemand: true)));
+            },
+          );
+        }).toList()));
       })), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))]));
   }
   @override
