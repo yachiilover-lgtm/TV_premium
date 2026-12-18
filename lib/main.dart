@@ -1357,10 +1357,10 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
             }
           },
           const SingleActivator(LogicalKeyboardKey.arrowUp): () {
-            setVolume((volume + 0.1).clamp(0.0, 1.0));
+            setVolume((volume + 0.1).clamp(0.0, 1.0).toDouble());
           },
           const SingleActivator(LogicalKeyboardKey.arrowDown): () {
-            setVolume((volume - 0.1).clamp(0.0, 1.0));
+            setVolume((volume - 0.1).clamp(0.0, 1.0).toDouble());
           },
           const SingleActivator(LogicalKeyboardKey.escape): () {
             Navigator.of(context).maybePop();
