@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:video_player/video_player.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'services/epg_service.dart';
 
 void main() {
   runApp(const TVPremium());
@@ -69,6 +70,9 @@ class _MainScreenState extends State<MainScreen> {
   bool playlistMode = true;
 
   String tmdbKey = '';
+  String epgSourceUrl = '';
+  EpgGuide? epgGuide;
+  bool loadingEpg = false;
   bool openOnly = false;
   Map<String, String> get sources => {
     ...playlists,
@@ -83,6 +87,7 @@ class _MainScreenState extends State<MainScreen> {
       setState(() {
         _prefs = prefs;
         tmdbKey = prefs.getString('tmdbKey') ?? '';
+        epgSourceUrl = prefs.getString('epgSourceUrl') ?? '';
         customPlaylist = prefs.getString('customPlaylist');
         for (final entry in ['extraPlaylists', 'webSources']) {
           try {
@@ -108,6 +113,7 @@ class _MainScreenState extends State<MainScreen> {
         }
       });
       refreshVod();
+      if (epgSourceUrl.isNotEmpty) loadEpg();
     } catch (_) {}
   }
 
@@ -126,6 +132,51 @@ class _MainScreenState extends State<MainScreen> {
     } catch (_) {
       if (mounted) showMessage('Could not save favorites.');
     }
+  }
+
+  Future<void> loadEpg() async {
+    if (epgSourceUrl.isEmpty) {
+      if (mounted) setState(() => epgGuide = null);
+      return;
+    }
+    if (mounted) setState(() => loadingEpg = true);
+    final service = EpgService();
+    try {
+      final guide = await service.loadFromUrl(epgSourceUrl);
+      if (mounted) setState(() => epgGuide = guide);
+    } catch (error) {
+      if (mounted) showMessage('EPG could not be loaded. Check the XMLTV URL.');
+    } finally {
+      service.dispose();
+      if (mounted) setState(() => loadingEpg = false);
+    }
+  }
+
+  Future<void> configureEpg() async {
+    var input = epgSourceUrl;
+    final value = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('XMLTV / EPG source'),
+      content: TextFormField(initialValue: input, onChanged: (v) => input = v,
+        keyboardType: TextInputType.url,
+        decoration: const InputDecoration(hintText: 'https://example.com/guide.xml')),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(ctx, ''), child: const Text('Remove')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, input.trim()), child: const Text('Save'))],
+    ));
+    if (!mounted || value == null) return;
+    final uri = value.isEmpty ? null : Uri.tryParse(value);
+    if (value.isNotEmpty && (uri == null || (uri.scheme != 'https' && uri.scheme != 'http') || uri.host.isEmpty)) {
+      showMessage('Enter a valid HTTP or HTTPS XMLTV URL.');
+      return;
+    }
+    setState(() { epgSourceUrl = value; epgGuide = null; });
+    try {
+      final prefs = _prefs ?? await SharedPreferences.getInstance();
+      await prefs.setString('epgSourceUrl', value);
+    } catch (_) {
+      if (mounted) showMessage('EPG source could not be saved.');
+    }
+    if (value.isNotEmpty) await loadEpg();
   }
 
   Future<void> connectPlaylist() async {
@@ -724,7 +775,7 @@ class _MainScreenState extends State<MainScreen> {
                         crossAxisCount: mobile ? 1 : 2,
                         crossAxisSpacing: 14,
                         mainAxisSpacing: 14,
-                        mainAxisExtent: 90,
+                        mainAxisExtent: 112,
                       ),
                       itemCount: filtered.length,
                       itemBuilder: (context, i) => liveChannelCard(filtered[i], queue: filtered),
@@ -760,6 +811,12 @@ class _MainScreenState extends State<MainScreen> {
                     style: const TextStyle(fontWeight: FontWeight.bold)),
                 Text(channel.group, maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                if (epgGuide?.nowPlaying(channel.channelId, DateTime.now().toUtc()) case final current?)
+                  Text('NOW: ${current.title}', maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.lightBlueAccent, fontSize: 11)),
+                if (epgGuide?.nextProgramme(channel.channelId, DateTime.now().toUtc()) case final next?)
+                  Text('NEXT: ${next.title}', maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white38, fontSize: 10)),
               ],
             )),
             IconButton(tooltip: 'Favorite', onPressed: () => toggleChannel(channel),
@@ -957,6 +1014,7 @@ class _MainScreenState extends State<MainScreen> {
           ListTile(leading: const Icon(Icons.language), title: const Text('Manage web sources'), onTap: () => manageSources(true)),
           ListTile(leading: const Icon(Icons.public), title: const Text('Open web sources'), onTap: openWebSources),
           ListTile(leading: const Icon(Icons.key), title: const Text('TMDB API key'), subtitle: Text(tmdbKey.isEmpty ? 'Not configured' : 'Configured on this device'), onTap: configureTmdb),
+          ListTile(leading: const Icon(Icons.event_note), title: const Text('XMLTV / EPG guide'), subtitle: Text(epgSourceUrl.isEmpty ? 'Not configured' : loadingEpg ? 'Loading guide…' : '${epgGuide?.channels.length ?? 0} channels in guide'), onTap: configureEpg, trailing: IconButton(tooltip: 'Refresh EPG', onPressed: epgSourceUrl.isEmpty || loadingEpg ? null : loadEpg, icon: const Icon(Icons.refresh))),
           const SizedBox(height: 20),
           settingTile(
             Icons.playlist_play,
