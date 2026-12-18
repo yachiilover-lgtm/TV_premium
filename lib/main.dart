@@ -60,6 +60,7 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   String liveCategory = 'International';
+  String liveGroup = 'All';
   int _loadRequest = 0;
   Timer? _refreshTimer;
   SharedPreferences? _prefs;
@@ -754,9 +755,11 @@ class _MainScreenState extends State<MainScreen> {
 
   Widget liveTvPage(bool mobile) {
     final query = search.trim().toLowerCase();
-    final filtered = liveChannels.where((channel) => (playlists.containsKey(liveCategory) || mediaKind(channel) == 0) &&
-        (channel.name.toLowerCase().contains(query) ||
-        channel.group.toLowerCase().contains(query))).toList();
+    final available = liveChannels.where((channel) => playlists.containsKey(liveCategory) || mediaKind(channel) == 0).toList();
+    final groups = available.map((channel) => channel.group.trim()).where((group) => group.isNotEmpty).toSet().toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    final filtered = available.where((channel) =>
+        (liveGroup == 'All' || channel.group.trim() == liveGroup) &&
+        (channel.name.toLowerCase().contains(query) || channel.group.toLowerCase().contains(query))).toList();
     return Padding(
       padding: EdgeInsets.all(mobile ? 16 : 28),
       child: Column(
@@ -771,14 +774,26 @@ class _MainScreenState extends State<MainScreen> {
               selected: liveCategory == category,
               onSelected: (value) {
                 if (!value || liveCategory == category) return;
-                setState(() => liveCategory = category);
+                setState(() { liveCategory = category; liveGroup = 'All'; });
                 loadChannels();
               },
             )).toList(),
           )),
+          if (groups.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+              ChoiceChip(label: const Text('All'), selected: liveGroup == 'All', onSelected: (_) => setState(() => liveGroup = 'All')),
+              const SizedBox(width: 6),
+              ...groups.map((group) => Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(
+                label: Text(group, maxLines: 1, overflow: TextOverflow.ellipsis),
+                selected: liveGroup == group,
+                onSelected: (_) => setState(() => liveGroup = group),
+              ))),
+            ])),
+          ],
           const SizedBox(height: 8),
           Row(children: [
-            Expanded(child: Text('${filtered.length} channels')),
+            Expanded(child: Text('${filtered.length} channels · ${liveGroup == 'All' ? 'All groups' : liveGroup}')),
             IconButton(onPressed: loadingChannels ? null : loadChannels,
                 tooltip: 'Refresh channels', icon: const Icon(Icons.refresh)),
           ]),
