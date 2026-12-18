@@ -923,7 +923,6 @@ class _MainScreenState extends State<MainScreen> {
     }
     return Column(children: [
       Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        TextButton(onPressed: configureTmdb, child: const Text('TMDB key')),
 
       ]),
       Expanded(child: TmdbCatalog(key: ValueKey('${tv}_$tmdbKey'), apiKey: tmdbKey, tv: tv, query: search, mobile: mobile, playlistItems: vodSources.values.expand((items) => items).toList())),
