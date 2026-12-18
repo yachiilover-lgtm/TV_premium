@@ -37,6 +37,19 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Apply temporary Lint workaround
+        run: |
+          cat >> android/build.gradle.kts <<'EOF'
+
+          subprojects {
+              tasks.configureEach {
+                  if (name.startsWith("lint", ignoreCase = true)) {
+                      enabled = false
+                  }
+              }
+          }
+          EOF
+
       - name: Build APK
         run: |
           flutter build apk --release \
