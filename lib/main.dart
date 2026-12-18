@@ -1532,8 +1532,8 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
       final isSeries = RegExp(r'\b(series|tv shows|episodes)\b').hasMatch(group) || RegExp(r'\bs\d{1,2}e\d{1,3}\b', caseSensitive: false).hasMatch(channel.name);
       final isMovie = RegExp(r'\b(movies|films|vod|cinema)\b').hasMatch(group) || RegExp(r'\.(mp4|mkv|webm|mov)$').hasMatch(path);
       if (isSeries || !isMovie) continue;
-      final candidate = channel.name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
-      if (!expectedTitles.any((title) => candidate.contains(title))) continue;
+      final candidate = ' ${channel.name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim()} ';
+      if (!expectedTitles.any((title) => candidate.contains(' $title '))) continue;
       final sourceYear = RegExp(r'\b(19|20)\d{2}\b').firstMatch(channel.name)?.group(0);
       if (year.isNotEmpty && sourceYear != null && sourceYear != year) continue;
       return channel;
@@ -1554,8 +1554,8 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
     ];
     for (final channel in widget.playlistItems) {
       final metadata = '${channel.name} ${channel.group}';
-      final normalized = normalize(metadata);
-      if (!words.every((word) => normalized.contains(word))) continue;
+      final candidateWords = normalize(metadata).split(' ').toSet();
+      if (!words.every(candidateWords.contains)) continue;
       if (episodePatterns.any((pattern) => pattern.hasMatch(metadata))) return channel;
     }
     return null;
