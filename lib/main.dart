@@ -81,6 +81,7 @@ class _MainScreenState extends State<MainScreen> {
   bool loadingEpg = false;
   int _epgRequest = 0;
   Timer? _epgRefreshTimer;
+  Timer? _epgReloadTimer;
   bool openOnly = false;
   Map<String, String> get sources => {
     ...playlists,
@@ -220,6 +221,7 @@ class _MainScreenState extends State<MainScreen> {
   void dispose() {
     _refreshTimer?.cancel();
     _epgRefreshTimer?.cancel();
+    _epgReloadTimer?.cancel();
     _epgRequest++;
     searchController.dispose();
     super.dispose();
@@ -253,6 +255,9 @@ class _MainScreenState extends State<MainScreen> {
     loadChannels();
     _epgRefreshTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted && selected == 1 && epgGuide != null) setState(() {});
+    });
+    _epgReloadTimer = Timer.periodic(const Duration(hours: 6), (_) {
+      if (mounted && epgSourceUrl.isNotEmpty && !loadingEpg) loadEpg();
     });
     _refreshTimer = Timer.periodic(const Duration(minutes: 30), (_) {
       if (mounted && selected == 1 && !loadingChannels) loadChannels();
