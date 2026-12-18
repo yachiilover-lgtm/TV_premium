@@ -1290,7 +1290,7 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
   String? error;
   int sourceIndex = 0;
   String playbackStatus = '';
-  bool loading = true, full = false;
+  bool loading = true, full = false, advancingToNext = false;
   double volume = 1, previousVolume = 1;
   int request = 0;
   late final List<IPTVChannel> queue;
@@ -1305,10 +1305,20 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
     if (index < 0) { queue.add(widget.channel); index = queue.length - 1; }
     initializePlayer();
   }
+  void handlePlaybackUpdate() {
+    final active = controller;
+    if (!mounted || !vod || advancingToNext || active == null || !active.value.isCompleted) return;
+    if (index >= queue.length - 1) return;
+    advancingToNext = true;
+    change(1);
+  }
+
   Future<void> initializePlayer() async {
     final id = ++request;
     final item = current;
     final old = controller;
+    advancingToNext = false;
+    old?.removeListener(handlePlaybackUpdate);
     setState(() { controller = null; loading = true; error = null; });
     await old?.dispose();
     final candidates = [item, ...item.alternatives];
@@ -1323,9 +1333,10 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
         await next.initialize().timeout(const Duration(seconds: 20));
         if (!mounted || id != request) { await next.dispose(); return; }
         await next.setVolume(volume);
-        await next.play();
         if (!mounted || id != request) { await next.dispose(); return; }
         setState(() { controller = next; loading = false; sourceIndex = (sourceIndex + attempt) % candidates.length; });
+        next.addListener(handlePlaybackUpdate);
+        await next.play();
         return;
       } catch (_) {
         try { await pending?.dispose(); } catch (_) {}
@@ -1351,6 +1362,7 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
   @override
   void dispose() {
     request++;
+    controller?.removeListener(handlePlaybackUpdate);
     controller?.dispose();
     if (full) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
