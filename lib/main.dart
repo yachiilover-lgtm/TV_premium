@@ -1534,7 +1534,6 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
     final episodePatterns = [
       RegExp(r'\bseason\s+0*' + season.toString() + r'\s+episode\s+0*' + episode.toString() + r'\b', caseSensitive: false),
       RegExp(r'\b' + season.toString() + r'x0*' + episode.toString() + r'\b', caseSensitive: false),
-      RegExp(r'\bseason\\s+0*' + season.toString() + r'\s+episode\\s+0*' + episode.toString() + r'\b', caseSensitive: false),
     ];
     for (final channel in widget.playlistItems) {
       final metadata = '${channel.name} ${channel.group}';
