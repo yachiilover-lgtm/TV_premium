@@ -1564,6 +1564,7 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
         .where((word) => word.isNotEmpty && !stopWords.contains(word)).toList();
     if (words.isEmpty) return null;
     final episodePatterns = [
+      RegExp(r'\bs0*' + season.toString() + r'e0*' + episode.toString() + r'\b', caseSensitive: false),
       RegExp(r'\bseason\s+0*' + season.toString() + r'\s+episode\s+0*' + episode.toString() + r'\b', caseSensitive: false),
       RegExp(r'\b' + season.toString() + r'x0*' + episode.toString() + r'\b', caseSensitive: false),
     ];
