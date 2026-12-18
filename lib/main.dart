@@ -33,6 +33,10 @@ class TVPremium extends StatelessWidget {
           brightness: Brightness.dark,
         ),
         useMaterial3: true,
+        // High-contrast focus feedback for Android TV remotes and keyboards.
+        focusColor: blue.withOpacity(0.32),
+        hoverColor: blue.withOpacity(0.18),
+        splashColor: blue.withOpacity(0.22),
       ),
       home: const MainScreen(),
     );
@@ -427,7 +431,9 @@ class _MainScreenState extends State<MainScreen> {
         final mobile = constraints.maxWidth < 650;
 
         return Scaffold(
-          body: SafeArea(
+          body: FocusTraversalGroup(
+            policy: ReadingOrderTraversalPolicy(),
+            child: SafeArea(
             child: Row(
               children: [
                 if (!mobile) sidebar(),
@@ -440,6 +446,7 @@ class _MainScreenState extends State<MainScreen> {
                   ),
                 ),
               ],
+            ),
             ),
           ),
           bottomNavigationBar: mobile ? bottomBar() : null,
