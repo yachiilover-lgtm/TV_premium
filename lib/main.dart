@@ -61,6 +61,7 @@ class _MainScreenState extends State<MainScreen> {
 
   String liveCategory = 'International';
   String liveGroup = 'All';
+  bool favoritesOnly = false;
   int _loadRequest = 0;
   Timer? _refreshTimer;
   SharedPreferences? _prefs;
@@ -758,6 +759,7 @@ class _MainScreenState extends State<MainScreen> {
     final available = liveChannels.where((channel) => playlists.containsKey(liveCategory) || mediaKind(channel) == 0).toList();
     final groups = available.map((channel) => channel.group.trim()).where((group) => group.isNotEmpty).toSet().toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     final filtered = available.where((channel) =>
+        (!favoritesOnly || savedChannels.containsKey(channel.url)) &&
         (liveGroup == 'All' || channel.group.trim() == liveGroup) &&
         (channel.name.toLowerCase().contains(query) || channel.group.toLowerCase().contains(query))).toList();
     return Padding(
@@ -794,6 +796,13 @@ class _MainScreenState extends State<MainScreen> {
           const SizedBox(height: 8),
           Row(children: [
             Expanded(child: Text('${filtered.length} channels · ${liveGroup == 'All' ? 'All groups' : liveGroup}')),
+            FilterChip(
+              avatar: Icon(favoritesOnly ? Icons.favorite : Icons.favorite_border, size: 16),
+              label: const Text('Favorites'),
+              selected: favoritesOnly,
+              onSelected: (value) => setState(() => favoritesOnly = value),
+            ),
+            const SizedBox(width: 8),
             IconButton(onPressed: loadingChannels ? null : loadChannels,
                 tooltip: 'Refresh channels', icon: const Icon(Icons.refresh)),
           ]),
