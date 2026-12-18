@@ -1518,11 +1518,12 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
   String title(Map<String, dynamic> m) => (m['title'] ?? m['name'] ?? 'Unknown').toString();
 
   IPTVChannel? findMovieSource(Map<String, dynamic> movie) {
-    final movieTitle = (movie['title'] ?? movie['original_title'] ?? '').toString().trim();
-    if (movieTitle.isEmpty) return null;
-    String normalize(String value) => value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
-    final expectedTitle = normalize(movieTitle);
-    if (expectedTitle.isEmpty) return null;
+    final expectedTitles = {
+      for (final value in [movie['title'], movie['original_title']])
+        if (value is String && value.trim().isNotEmpty)
+          value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim(),
+    }..remove('');
+    if (expectedTitles.isEmpty) return null;
     final releaseDate = (movie['release_date'] ?? '').toString();
     final year = releaseDate.length >= 4 ? releaseDate.substring(0, 4) : '';
     for (final channel in widget.playlistItems) {
@@ -1531,8 +1532,8 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
       final isSeries = RegExp(r'\b(series|tv shows|episodes)\b').hasMatch(group) || RegExp(r'\bs\d{1,2}e\d{1,3}\b', caseSensitive: false).hasMatch(channel.name);
       final isMovie = RegExp(r'\b(movies|films|vod|cinema)\b').hasMatch(group) || RegExp(r'\.(mp4|mkv|webm|mov)$').hasMatch(path);
       if (isSeries || !isMovie) continue;
-      final candidate = normalize(channel.name);
-      if (!candidate.contains(expectedTitle)) continue;
+      final candidate = channel.name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+      if (!expectedTitles.any((title) => candidate.contains(title))) continue;
       final sourceYear = RegExp(r'\b(19|20)\d{2}\b').firstMatch(channel.name)?.group(0);
       if (year.isNotEmpty && sourceYear != null && sourceYear != year) continue;
       return channel;
@@ -1543,7 +1544,9 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
   IPTVChannel? findEpisodeSource(String seriesTitle, int season, int episode) {
     if (season < 0 || episode < 1) return null;
     String normalize(String value) => value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
-    final words = normalize(seriesTitle).split(' ').where((word) => word.length > 2).toList();
+    const stopWords = {'the', 'and', 'for', 'of', 'a', 'an', 'to', 'in', 'on'};
+    final words = normalize(seriesTitle).split(' ')
+        .where((word) => word.isNotEmpty && !stopWords.contains(word)).toList();
     if (words.isEmpty) return null;
     final episodePatterns = [
       RegExp(r'\bseason\s+0*' + season.toString() + r'\s+episode\s+0*' + episode.toString() + r'\b', caseSensitive: false),
