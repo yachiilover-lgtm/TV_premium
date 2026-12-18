@@ -82,7 +82,7 @@ class _MainScreenState extends State<MainScreen> {
   int _epgRequest = 0;
   Timer? _epgRefreshTimer;
   Timer? _epgReloadTimer;
-  bool openOnly = false;
+  bool openOnly = true;
   Map<String, String> get sources => {
     ...playlists,
     ...extraPlaylists,
@@ -246,6 +246,7 @@ class _MainScreenState extends State<MainScreen> {
     'French': 'https://iptv-org.github.io/iptv/languages/fra.m3u',
     'Arabic': 'https://iptv-org.github.io/iptv/languages/ara.m3u',
     'International': 'https://iptv-org.github.io/iptv/index.m3u',
+    'Free-TV': 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8',
   };
 
   @override
@@ -724,7 +725,7 @@ class _MainScreenState extends State<MainScreen> {
           ),
           const SizedBox(height: 10),
           const Text(
-            'Connect your authorized playlist to start watching.',
+            'Free public live TV sources are ready. Choose Live TV to browse.',
             style: TextStyle(color: Colors.white54),
           ),
         ],
@@ -902,7 +903,7 @@ class _MainScreenState extends State<MainScreen> {
     return Column(children: [
       Wrap(children: [
         ChoiceChip(label: const Text('My playlists'), selected: playlistMode, onSelected: (_) => setState(() => playlistMode = true)),
-        ChoiceChip(label: const Text('Open / TMDB'), selected: !playlistMode, onSelected: (_) => setState(() => playlistMode = false)),
+        ChoiceChip(label: const Text('Free movies / series'), selected: !playlistMode, onSelected: (_) => setState(() => playlistMode = false)),
         TextButton(onPressed: () => openWebSources(), child: const Text('Web sources')),
       ]),
       Expanded(child: playlistMode ? vodPage(mobile, tv) : originalCatalogPage(mobile, tv)),
@@ -913,8 +914,8 @@ class _MainScreenState extends State<MainScreen> {
     if (openOnly || tmdbKey.isEmpty) {
       return Column(children: [
       Wrap(alignment: WrapAlignment.center, children: [
-        TextButton(onPressed: configureTmdb, child: const Text('TMDB key')),
-        TextButton(onPressed: tmdbKey.isEmpty ? null : () => setState(() => openOnly = false), child: const Text('TMDB catalogue')),
+
+
         TextButton(onPressed: () => launchUrl(Uri.https('watch.plex.tv', tv ? '/tv' : '/movies'), mode: LaunchMode.externalApplication), child: const Text('Plex – free options')),
       ]),
       Expanded(child: tv ? seriesPage(mobile) : moviesPage(mobile)),
@@ -923,7 +924,7 @@ class _MainScreenState extends State<MainScreen> {
     return Column(children: [
       Row(mainAxisAlignment: MainAxisAlignment.center, children: [
         TextButton(onPressed: configureTmdb, child: const Text('TMDB key')),
-        TextButton(onPressed: () => setState(() => openOnly = true), child: const Text('Open films / series')),
+
       ]),
       Expanded(child: TmdbCatalog(key: ValueKey('${tv}_$tmdbKey'), apiKey: tmdbKey, tv: tv, query: search, mobile: mobile, playlistItems: vodSources.values.expand((items) => items).toList())),
     ]);
@@ -1067,7 +1068,7 @@ class _MainScreenState extends State<MainScreen> {
           ListTile(leading: const Icon(Icons.playlist_add), title: const Text('Manage M3U sources'), onTap: () => manageSources(false)),
           ListTile(leading: const Icon(Icons.language), title: const Text('Manage web sources'), onTap: () => manageSources(true)),
           ListTile(leading: const Icon(Icons.public), title: const Text('Open web sources'), onTap: openWebSources),
-          ListTile(leading: const Icon(Icons.key), title: const Text('TMDB API key'), subtitle: Text(tmdbKey.isEmpty ? 'Not configured' : 'Configured on this device'), onTap: configureTmdb),
+
           ListTile(leading: const Icon(Icons.event_note), title: const Text('XMLTV / EPG guide'), subtitle: Text(epgSourceUrl.isEmpty ? 'Not configured' : loadingEpg ? 'Loading guide…' : '${epgGuide?.channels.length ?? 0} channels in guide'), onTap: configureEpg, trailing: IconButton(tooltip: 'Refresh EPG', onPressed: epgSourceUrl.isEmpty || loadingEpg ? null : loadEpg, icon: const Icon(Icons.refresh))),
           const SizedBox(height: 20),
           settingTile(
