@@ -485,7 +485,7 @@ class _MainScreenState extends State<MainScreen> {
           ),
           const SizedBox(height: 8),
           const Text(
-            'Version 5.0',
+            'Version 6.0',
             style: TextStyle(color: Colors.white54),
           ),
         ],
@@ -1059,7 +1059,7 @@ class _MainScreenState extends State<MainScreen> {
           settingTile(
             Icons.info_outline,
             'About TV PREMIUM',
-            'Version 5.0',
+            'Version 6.0',
           ),
           const SizedBox(height: 20),
           ElevatedButton.icon(
