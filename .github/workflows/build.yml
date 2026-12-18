@@ -77,6 +77,16 @@ jobs:
         run: |
           sed -i '/<application/i\    <uses-permission android:name="android.permission.INTERNET"/>' android/app/src/main/AndroidManifest.xml
 
+      - name: Enable Android HLS and DASH playback
+        run: |
+          cat >> android/app/build.gradle.kts <<'EOF'
+
+          dependencies {
+              implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
+              implementation("androidx.media3:media3-exoplayer-dash:1.4.1")
+          }
+          EOF
+
       - name: Install dependencies
         run: flutter pub get
 
