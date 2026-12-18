@@ -42,13 +42,13 @@ jobs:
           manifest = path.read_text()
           feature = '    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />'
           if feature not in manifest:
-              manifest = manifest.replace('    <application', feature + '\\n    <application', 1)
+              manifest = manifest.replace('    <application', feature + '\n    <application', 1)
           launcher = '<category android:name="android.intent.category.LAUNCHER" />'
           leanback = '<category android:name="android.intent.category.LEANBACK_LAUNCHER" />'
           if leanback not in manifest:
               if launcher not in manifest:
                   raise SystemExit("Could not find Android launcher category to add Leanback support.")
-              manifest = manifest.replace(launcher, launcher + '\\n                ' + leanback, 1)
+              manifest = manifest.replace(launcher, launcher + '\n                ' + leanback, 1)
           path.write_text(manifest)
           PY
 
