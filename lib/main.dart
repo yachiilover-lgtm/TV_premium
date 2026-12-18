@@ -1325,7 +1325,50 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
     final p = controller;
     return Scaffold(backgroundColor: Colors.black,
       appBar: full ? null : AppBar(title: Text(current.name, overflow: TextOverflow.ellipsis)),
-      body: SafeArea(child: Column(children: [
+      body: CallbackShortcuts(
+        bindings: <ShortcutActivator, VoidCallback>{
+          const SingleActivator(LogicalKeyboardKey.space): () {
+            final active = controller;
+            if (active == null || !active.value.isInitialized) return;
+            if (active.value.isPlaying) {
+              active.pause();
+            } else {
+              active.play();
+            }
+          },
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () {
+            final active = controller;
+            if (active == null || !active.value.isInitialized) return;
+            if (vod) {
+              final target = active.value.position - const Duration(seconds: 10);
+              active.seekTo(target < Duration.zero ? Duration.zero : target);
+            } else {
+              change(-1);
+            }
+          },
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () {
+            final active = controller;
+            if (active == null || !active.value.isInitialized) return;
+            if (vod) {
+              final target = active.value.position + const Duration(seconds: 10);
+              active.seekTo(target > active.value.duration ? active.value.duration : target);
+            } else {
+              change(1);
+            }
+          },
+          const SingleActivator(LogicalKeyboardKey.arrowUp): () {
+            setVolume((volume + 0.1).clamp(0.0, 1.0));
+          },
+          const SingleActivator(LogicalKeyboardKey.arrowDown): () {
+            setVolume((volume - 0.1).clamp(0.0, 1.0));
+          },
+          const SingleActivator(LogicalKeyboardKey.escape): () {
+            Navigator.of(context).maybePop();
+          },
+        },
+        child: Focus(
+          autofocus: true,
+          child: SafeArea(child: Column(children: [
         Expanded(child: Center(child: loading ? Column(mainAxisSize: MainAxisSize.min, children: [const CircularProgressIndicator(), const SizedBox(height: 12), Text(playbackStatus)]) : error != null ?
           SingleChildScrollView(padding: const EdgeInsets.all(20), child: Column(mainAxisSize: MainAxisSize.min, children: [
             const Icon(Icons.error_outline, color: Colors.orange, size: 48),
@@ -1349,6 +1392,8 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
           IconButton(tooltip: 'Full screen', onPressed: toggleFull, icon: Icon(full ? Icons.fullscreen_exit : Icons.fullscreen)),
         ]),
       ])),
+        ),
+      ),
     );
   }
 }
