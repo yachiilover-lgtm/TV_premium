@@ -34,9 +34,9 @@ class TVPremium extends StatelessWidget {
         ),
         useMaterial3: true,
         // High-contrast focus feedback for Android TV remotes and keyboards.
-        focusColor: blue.withOpacity(0.32),
-        hoverColor: blue.withOpacity(0.18),
-        splashColor: blue.withOpacity(0.22),
+        focusColor: blue.withValues(alpha: 0.32),
+        hoverColor: blue.withValues(alpha: 0.18),
+        splashColor: blue.withValues(alpha: 0.22),
       ),
       home: const MainScreen(),
     );
@@ -511,7 +511,7 @@ class _MainScreenState extends State<MainScreen> {
             ),
             decoration: BoxDecoration(
               color: selected == i
-                  ? blue.withOpacity(0.85)
+                  ? blue.withValues(alpha: 0.85)
                   : Colors.transparent,
               borderRadius: BorderRadius.circular(12),
             ),
@@ -539,7 +539,7 @@ class _MainScreenState extends State<MainScreen> {
       ),
       child: NavigationBar(
         backgroundColor: const Color(0xFF0C1528),
-        indicatorColor: blue.withOpacity(0.25),
+        indicatorColor: blue.withValues(alpha: 0.25),
         selectedIndex: selected,
         onDestinationSelected: navigate,
         destinations: const [
@@ -877,14 +877,16 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   Widget originalCatalogPage(bool mobile, bool tv) {
-    if (openOnly || tmdbKey.isEmpty) return Column(children: [
+    if (openOnly || tmdbKey.isEmpty) {
+      return Column(children: [
       Wrap(alignment: WrapAlignment.center, children: [
         TextButton(onPressed: configureTmdb, child: const Text('TMDB key')),
         TextButton(onPressed: tmdbKey.isEmpty ? null : () => setState(() => openOnly = false), child: const Text('TMDB catalogue')),
         TextButton(onPressed: () => launchUrl(Uri.https('watch.plex.tv', tv ? '/tv' : '/movies'), mode: LaunchMode.externalApplication), child: const Text('Plex – free options')),
       ]),
       Expanded(child: tv ? seriesPage(mobile) : moviesPage(mobile)),
-    ]);
+      ]);
+    }
     return Column(children: [
       Row(mainAxisAlignment: MainAxisAlignment.center, children: [
         TextButton(onPressed: configureTmdb, child: const Text('TMDB key')),
