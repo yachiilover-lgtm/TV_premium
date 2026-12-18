@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:video_player/video_player.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
 void main() {
   runApp(const TVPremium());
@@ -59,10 +60,19 @@ class _MainScreenState extends State<MainScreen> {
   SharedPreferences? _prefs;
   final Map<String, IPTVChannel> savedChannels = {};
   String? customPlaylist;
+  final Map<String, String> extraPlaylists = {};
+  final Map<String, String> webSources = {'Plex': 'https://watch.plex.tv/', 'ARTE': 'https://www.arte.tv/', 'Blender Studio': 'https://studio.blender.org/films/'};
+  final Map<String, List<IPTVChannel>> vodSources = {};
+  bool refreshingVod = false;
+  int vodRequest = 0;
+  String vodStatus = '';
+  bool playlistMode = true;
+
   String tmdbKey = '';
   bool openOnly = false;
   Map<String, String> get sources => {
     ...playlists,
+    ...extraPlaylists,
     if (customPlaylist != null) 'My playlist': customPlaylist!,
   };
 
@@ -74,6 +84,16 @@ class _MainScreenState extends State<MainScreen> {
         _prefs = prefs;
         tmdbKey = prefs.getString('tmdbKey') ?? '';
         customPlaylist = prefs.getString('customPlaylist');
+        for (final entry in ['extraPlaylists', 'webSources']) {
+          try {
+            final raw = prefs.getString(entry);
+            if (raw != null) {
+              final target = entry == 'extraPlaylists' ? extraPlaylists : webSources;
+              target.clear();
+              target.addAll(Map<String, String>.from(jsonDecode(raw) as Map));
+            }
+          } catch (_) {}
+        }
         for (final raw in prefs.getStringList('savedChannels') ?? <String>[]) {
           try {
             final data = jsonDecode(raw) as Map<String, dynamic>;
@@ -87,6 +107,7 @@ class _MainScreenState extends State<MainScreen> {
           } catch (_) {}
         }
       });
+      refreshVod();
     } catch (_) {}
   }
 
@@ -124,6 +145,7 @@ class _MainScreenState extends State<MainScreen> {
     searchController.clear();
     setState(() { customPlaylist = value; liveCategory = 'My playlist'; selected = 1; search = ''; });
     loadChannels();
+    refreshVod();
     try {
       final prefs = _prefs ?? await SharedPreferences.getInstance();
       await prefs.setString('customPlaylist', value);
@@ -200,7 +222,7 @@ class _MainScreenState extends State<MainScreen> {
       try { await prefs?.setString(cacheKey, body); } catch (_) {}
       if (!mounted || request != _loadRequest) return;
       setState(() { liveChannels = parsed; loadingChannels = false; });
-      if (category == 'My playlist') return;
+      if (!playlists.containsKey(category)) return;
       try {
         final data = await Future.wait([apiList('streams'), apiList('logos')]);
         final streams = <String, List<Map<String, dynamic>>>{};
@@ -393,7 +415,7 @@ class _MainScreenState extends State<MainScreen> {
           ),
           const SizedBox(height: 8),
           const Text(
-            'Version 4.9',
+            'Version 5.0',
             style: TextStyle(color: Colors.white54),
           ),
         ],
@@ -658,9 +680,9 @@ class _MainScreenState extends State<MainScreen> {
 
   Widget liveTvPage(bool mobile) {
     final query = search.trim().toLowerCase();
-    final filtered = liveChannels.where((channel) =>
-        channel.name.toLowerCase().contains(query) ||
-        channel.group.toLowerCase().contains(query)).toList();
+    final filtered = liveChannels.where((channel) => (playlists.containsKey(liveCategory) || mediaKind(channel) == 0) &&
+        (channel.name.toLowerCase().contains(query) ||
+        channel.group.toLowerCase().contains(query))).toList();
     return Padding(
       padding: EdgeInsets.all(mobile ? 16 : 28),
       child: Column(
@@ -719,7 +741,7 @@ class _MainScreenState extends State<MainScreen> {
       child: InkWell(
         borderRadius: BorderRadius.circular(15),
         onTap: () => Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => ChannelPlayerPage(channel: channel, queue: queue),
+          builder: (_) => ChannelPlayerPage(channel: channel, queue: queue, onDemand: mediaKind(channel) != 0),
         )),
         child: Padding(
           padding: const EdgeInsets.all(12),
@@ -768,6 +790,17 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   Widget catalogPage(bool mobile, bool tv) {
+    return Column(children: [
+      Wrap(children: [
+        ChoiceChip(label: const Text('My playlists'), selected: playlistMode, onSelected: (_) => setState(() => playlistMode = true)),
+        ChoiceChip(label: const Text('Open / TMDB'), selected: !playlistMode, onSelected: (_) => setState(() => playlistMode = false)),
+        TextButton(onPressed: () => openWebSources(), child: const Text('Web sources')),
+      ]),
+      Expanded(child: playlistMode ? vodPage(mobile, tv) : originalCatalogPage(mobile, tv)),
+    ]);
+  }
+
+  Widget originalCatalogPage(bool mobile, bool tv) {
     if (openOnly || tmdbKey.isEmpty) return Column(children: [
       Wrap(alignment: WrapAlignment.center, children: [
         TextButton(onPressed: configureTmdb, child: const Text('TMDB key')),
@@ -920,6 +953,9 @@ class _MainScreenState extends State<MainScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           pageTitle('Settings'),
+          ListTile(leading: const Icon(Icons.playlist_add), title: const Text('Manage M3U sources'), onTap: () => manageSources(false)),
+          ListTile(leading: const Icon(Icons.language), title: const Text('Manage web sources'), onTap: () => manageSources(true)),
+          ListTile(leading: const Icon(Icons.public), title: const Text('Open web sources'), onTap: openWebSources),
           ListTile(leading: const Icon(Icons.key), title: const Text('TMDB API key'), subtitle: Text(tmdbKey.isEmpty ? 'Not configured' : 'Configured on this device'), onTap: configureTmdb),
           const SizedBox(height: 20),
           settingTile(
@@ -940,7 +976,7 @@ class _MainScreenState extends State<MainScreen> {
           settingTile(
             Icons.info_outline,
             'About TV PREMIUM',
-            'Version 4.9',
+            'Version 5.0',
           ),
           const SizedBox(height: 20),
           ElevatedButton.icon(
@@ -959,6 +995,78 @@ class _MainScreenState extends State<MainScreen> {
         ],
       ),
     );
+  }
+
+  int mediaKind(IPTVChannel c) {
+    final group = c.group.toLowerCase();
+    final path = Uri.tryParse(c.url)?.path.toLowerCase() ?? '';
+    if (RegExp(r'\b(series|séries|episodes|épisodes|tv shows)\b').hasMatch(group) || RegExp(r'\bs\d{1,2}e\d{1,3}\b', caseSensitive: false).hasMatch(c.name) || path.contains('/series/')) return 2;
+    if (RegExp(r'\b(movies|films|vod|cinema|cinéma)\b').hasMatch(group) || path.contains('/movie/') || RegExp(r'\.(mp4|mkv|webm|mov)$').hasMatch(path)) return 1;
+    return 0;
+  }
+
+  Future<void> refreshVod() async {
+    final id = ++vodRequest;
+    setState(() { refreshingVod = true; vodStatus = ''; });
+    final all = {...extraPlaylists, if (customPlaylist != null) 'My playlist': customPlaylist!};
+    final result = <String, List<IPTVChannel>>{};
+    int failures = 0;
+    await Future.wait(all.entries.map((e) async {
+      try {
+        final r = await http.get(Uri.parse(e.value)).timeout(const Duration(seconds: 35));
+        if (r.statusCode != 200) throw Exception('HTTP error');
+        final items = parseM3U(utf8.decode(r.bodyBytes, allowMalformed: true));
+        if (items.isEmpty) throw Exception('Empty playlist');
+        result[e.key] = items.where((c) => mediaKind(c) != 0).toList();
+      } catch (_) { failures++; if (vodSources.containsKey(e.key)) result[e.key] = vodSources[e.key]!; }
+    }));
+    if (!mounted || id != vodRequest) return;
+    setState(() { vodSources..clear()..addAll(result); refreshingVod = false; vodStatus = failures == 0 ? '' : '$failures source(s) unavailable'; });
+  }
+
+  Widget vodPage(bool mobile, bool tv) {
+    final q = search.toLowerCase();
+    final items = {for (final c in vodSources.values.expand((v) => v)) if (mediaKind(c) == (tv ? 2 : 1) && '${c.name} ${c.group}'.toLowerCase().contains(q)) c.url: c}.values.toList();
+    return Column(children: [
+      Wrap(children: [TextButton.icon(onPressed: () => manageSources(false), icon: const Icon(Icons.add), label: const Text('Add / manage M3U')), TextButton.icon(onPressed: refreshingVod ? null : refreshVod, icon: const Icon(Icons.refresh), label: const Text('Refresh')), Text('${items.length} titles')]),
+      if (refreshingVod) const LinearProgressIndicator(),
+      if (vodStatus.isNotEmpty) Text(vodStatus),
+      Expanded(child: items.isEmpty ? Center(child: Text(refreshingVod ? 'Loading sources...' : 'Add an authorized VOD playlist or open Web sources.')) : GridView.builder(
+        padding: const EdgeInsets.all(12), gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: mobile ? 2 : 4, mainAxisExtent: 210, crossAxisSpacing: 12, mainAxisSpacing: 12), itemCount: items.length,
+        itemBuilder: (_, i) { final c = items[i]; return Card(child: InkWell(onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChannelPlayerPage(channel: c, queue: items, onDemand: true))), child: Column(children: [Expanded(child: SizedBox(width: double.infinity, child: movieArtwork(c))), Text(c.name, maxLines: 2, overflow: TextOverflow.ellipsis), IconButton(onPressed: () => toggleChannel(c), icon: Icon(savedChannels.containsKey(c.url) ? Icons.favorite : Icons.favorite_border))]))); },
+      )),
+    ]);
+  }
+
+  Future<void> manageSources(bool web) async {
+    final map = web ? webSources : extraPlaylists;
+    await showDialog<void>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, update) => AlertDialog(
+      title: Text(web ? 'Web sources' : 'M3U sources'),
+      content: SizedBox(width: 500, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        for (final e in map.entries.toList()) ListTile(title: Text(e.key), subtitle: Text(e.value, maxLines: 1, overflow: TextOverflow.ellipsis), onTap: () async { await editSource(web, e.key); if (ctx.mounted) update(() {}); }, trailing: IconButton(icon: const Icon(Icons.delete_outline), onPressed: () async { setState(() { map.remove(e.key); if (!web && liveCategory == e.key) liveCategory = 'International'; }); await saveSources(web); if (ctx.mounted) update(() {}); if (!web && mounted) { loadChannels(); refreshVod(); } })),
+        TextButton.icon(onPressed: () async { await editSource(web, null); if (ctx.mounted) update(() {}); }, icon: const Icon(Icons.add), label: const Text('Add source')),
+      ]))), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Done'))],
+    )));
+  }
+
+  Future<void> saveSources(bool web) async {
+    try { final prefs = await SharedPreferences.getInstance(); await prefs.setString(web ? 'webSources' : 'extraPlaylists', jsonEncode(web ? webSources : extraPlaylists)); } catch (_) { if (mounted) showMessage('Could not save sources'); }
+  }
+
+  Future<void> editSource(bool web, String? old) async {
+    final map = web ? webSources : extraPlaylists;
+    String name = old ?? '', url = map[old] ?? '';
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(title: const Text('Authorized source'), content: Column(mainAxisSize: MainAxisSize.min, children: [TextFormField(initialValue: name, decoration: const InputDecoration(labelText: 'Name'), onChanged: (v) => name = v), TextFormField(initialValue: url, decoration: const InputDecoration(labelText: 'HTTPS URL'), onChanged: (v) => url = v)]), actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save'))]));
+    if (!mounted || ok != true) return;
+    name = name.trim(); url = url.trim(); final uri = Uri.tryParse(url);
+    if (name.isEmpty || uri == null || uri.scheme != 'https' || uri.host.isEmpty || (!web && (playlists.containsKey(name) || name == 'My playlist'))) { showMessage('Invalid name or HTTPS URL'); return; }
+    setState(() { if (old != null) map.remove(old); map[name] = url; if (!web && liveCategory == old) liveCategory = name; });
+    await saveSources(web);
+    if (!web && mounted) { loadChannels(); refreshVod(); }
+  }
+
+  void openWebSources() {
+    showDialog<void>(context: context, builder: (ctx) => AlertDialog(title: const Text('Web sources'), content: SizedBox(width: 480, child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [for (final e in webSources.entries) ListTile(leading: const Icon(Icons.public), title: Text(e.key), onTap: () { Navigator.pop(ctx); Navigator.of(context).push(MaterialPageRoute(builder: (_) => WebSourcePage(title: e.key, url: e.value))); }), TextButton(onPressed: () { Navigator.pop(ctx); manageSources(true); }, child: const Text('Manage sources'))]))), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))]));
   }
 
   Widget settingTile(IconData icon, String title, String subtitle) {
@@ -1145,7 +1253,7 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
           SingleChildScrollView(padding: const EdgeInsets.all(20), child: Column(mainAxisSize: MainAxisSize.min, children: [
             const Icon(Icons.error_outline, color: Colors.orange, size: 48),
             const Text('Playback failed. Source may be offline, restricted or unsupported.'),
-            if (vod) TextButton(onPressed: () => launchUrl(Uri.https(current.group.startsWith('Series') ? 'morevnaproject.org' : 'studio.blender.org', current.group.startsWith('Series') ? '/pepper-and-carrot/' : '/films/'), mode: LaunchMode.externalApplication), child: const Text('Open official source website')),
+            if (vod && (current.url.contains('wikimedia.org') || current.url.contains('download.blender.org'))) TextButton(onPressed: () => launchUrl(Uri.https(current.group.startsWith('Series') ? 'morevnaproject.org' : 'studio.blender.org', current.group.startsWith('Series') ? '/pepper-and-carrot/' : '/films/'), mode: LaunchMode.externalApplication), child: const Text('Open official source website')),
             Text(error!, maxLines: 5, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
             TextButton(onPressed: initializePlayer, child: const Text('Retry')),
           ])) : p == null ? const Text('No video') : AspectRatio(aspectRatio: p.value.aspectRatio > 0 ? p.value.aspectRatio : 16/9, child: VideoPlayer(p)))),
@@ -1321,4 +1429,25 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
       if (!busy && page < total && page < 500) TextButton(onPressed: () => load(more: true), child: const Text('Load more')),
     ]);
   }
+}
+
+class WebSourcePage extends StatefulWidget {
+  final String title, url;
+  const WebSourcePage({super.key, required this.title, required this.url});
+  @override
+  State<WebSourcePage> createState() => _WebSourcePageState();
+}
+class _WebSourcePageState extends State<WebSourcePage> {
+  late final WebViewController web;
+  int progress = 0;
+  @override
+  void initState() {
+    super.initState();
+    web = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setNavigationDelegate(NavigationDelegate(onProgress: (p) { if (mounted) setState(() => progress = p); }, onNavigationRequest: (r) { final u = Uri.tryParse(r.url); return u?.scheme == 'https' ? NavigationDecision.navigate : NavigationDecision.prevent; }))
+      ..loadRequest(Uri.parse(widget.url));
+  }
+  @override
+  Widget build(BuildContext context) => Scaffold(appBar: AppBar(title: Text(widget.title), actions: [IconButton(tooltip: 'Web back', onPressed: () async { if (await web.canGoBack()) await web.goBack(); }, icon: const Icon(Icons.arrow_back)), IconButton(tooltip: 'Refresh', onPressed: () => web.reload(), icon: const Icon(Icons.refresh)), IconButton(tooltip: 'Open browser', onPressed: () => launchUrl(Uri.parse(widget.url), mode: LaunchMode.externalApplication), icon: const Icon(Icons.open_in_new))]), body: Column(children: [if (progress < 100) LinearProgressIndicator(value: progress / 100), Expanded(child: WebViewWidget(controller: web))]));
 }
