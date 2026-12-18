@@ -1,3 +1,6 @@
+import 'dart:collection';
+import 'dart:io' show HttpException;
+
 import 'package:http/http.dart' as http;
 import 'package:xml/xml.dart';
 
