@@ -1326,6 +1326,16 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
     if (full) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
+  String formatPlaybackTime(Duration duration) {
+    final totalSeconds = duration.inSeconds;
+    final hours = totalSeconds ~/ 3600;
+    final minutes = (totalSeconds % 3600) ~/ 60;
+    final seconds = totalSeconds % 60;
+    final mm = minutes.toString().padLeft(2, '0');
+    final ss = seconds.toString().padLeft(2, '0');
+    return hours > 0 ? '${hours}:$mm:$ss' : '$mm:$ss';
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = controller;
@@ -1386,7 +1396,22 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
         if (p != null) ValueListenableBuilder<VideoPlayerValue>(valueListenable: p, builder: (_, v, __) => Column(mainAxisSize: MainAxisSize.min, children: [
           if (v.hasError) TextButton(onPressed: () { sourceIndex = (sourceIndex + 1) % (current.alternatives.length + 1); initializePlayer(); }, child: const Text('Playback error – retry / next source')),
            if (v.isBuffering) const LinearProgressIndicator(),
-          if (vod && v.duration.inMilliseconds > 0) VideoProgressIndicator(p, allowScrubbing: true, padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8)),
+          if (vod && v.duration.inMilliseconds > 0) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(formatPlaybackTime(v.position),
+                    style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                  Text(formatPlaybackTime(v.duration),
+                    style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                ],
+              ),
+            ),
+            VideoProgressIndicator(p, allowScrubbing: true,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8)),
+          ],
           IconButton(tooltip: 'Play / Pause', onPressed: () { if (v.isPlaying) { p.pause(); } else { p.play(); } }, icon: Icon(v.isPlaying ? Icons.pause_circle : Icons.play_circle, size: 40)),
         ])),
         Row(mainAxisAlignment: MainAxisAlignment.center, children: [
