@@ -519,9 +519,13 @@ class _MainScreenState extends State<MainScreen> {
               children: [
                 Icon(icons[i], size: 21),
                 const SizedBox(width: 12),
-                Text(
-                  menus[i],
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+                Expanded(
+                  child: Text(
+                    menus[i],
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
                 ),
               ],
             ),
