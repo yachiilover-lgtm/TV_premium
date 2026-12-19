@@ -273,6 +273,7 @@ class _MainScreenState extends State<MainScreen> {
     'Category • Travel': 'https://iptv-org.github.io/iptv/categories/travel.m3u',
     'Category • Weather': 'https://iptv-org.github.io/iptv/categories/weather.m3u',
     'Category • Other': 'https://iptv-org.github.io/iptv/categories/other.m3u',
+    'Category • XXX': 'https://iptv-org.github.io/iptv/categories/xxx.m3u',
     // Language playlists.
     'Arabic': 'https://iptv-org.github.io/iptv/languages/ara.m3u',
     'French': 'https://iptv-org.github.io/iptv/languages/fra.m3u',
