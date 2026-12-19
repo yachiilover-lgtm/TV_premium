@@ -16,7 +16,7 @@ The GitHub Actions workflow runs Flutter analysis and tests, builds a release AP
 
 ## Important notes
 - Use only streams and media that you are authorized to access.
-- IPTV-org category playlists (including the Movies category) are linear TV-channel lists, not an on-demand movie library. Free-provider discovery links may open the provider or JustWatch/TMDB; catalogue metadata does not guarantee a playable stream.
+- IPTV-org category playlists (including the Movies category) are linear TV-channel lists, not an on-demand movie library. The `XXX` category is included as an adult-content playlist; use it only where lawful and keep it away from children. Free-provider discovery links may open the provider or JustWatch/TMDB; catalogue metadata does not guarantee a playable stream.
 - Full season/episode stream matching is not implemented for every catalogue item.
 - API keys and playlist URLs are currently stored in app preferences; do not use this build to store highly sensitive credentials.
 - Web sources may load third-party content. Only add websites you trust.
