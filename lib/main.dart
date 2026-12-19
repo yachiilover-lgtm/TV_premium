@@ -1052,20 +1052,13 @@ class _MainScreenState extends State<MainScreen> {
           ...episodeTitles.entries.map((e) => ListTile(
             contentPadding: EdgeInsets.zero,
             title: Text('Episode ${e.key}: ${e.value}'),
-            subtitle: Text(e.key == 6 ? 'In-app player' : 'Official source page'),
-            trailing: Icon(e.key == 6 ? Icons.play_circle : Icons.info_outline, color: blue),
-            onTap: () {
-              if (e.key == 6) {
-                Navigator.pop(ctx);
-                Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChannelPlayerPage(channel: playableEpisode, onDemand: true)));
-              } else {
-                showDialog<void>(context: ctx, builder: (info) => AlertDialog(
-                  title: Text(e.value),
-                  content: SelectableText('Direct video not verified. Copy this official page into your browser:\nhttps://morevnaproject.org/pepper-and-carrot/episode-${e.key}/'),
-                  actions: [TextButton(onPressed: () => Navigator.pop(info), child: const Text('Close'))],
-                ));
-              }
-            },
+            subtitle: Text(e.key == 6 ? 'Available in the in-app player' : 'Not yet available for in-app playback'),
+            trailing: Icon(e.key == 6 ? Icons.play_circle : Icons.lock_outline, color: e.key == 6 ? blue : Colors.white38),
+            enabled: e.key == 6,
+            onTap: e.key == 6 ? () {
+              Navigator.pop(ctx);
+              Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChannelPlayerPage(channel: playableEpisode, onDemand: true)));
+            } : null,
           )),
           const SizedBox(height: 8),
           const SelectableText('Credits: Morevna Project, David Revoy, Nikolai Mamashev and Gregoire Lourme. Episode 6: CC BY-SA 4.0. Source: Wikimedia Commons / Morevna Project. https://creativecommons.org/licenses/by-sa/4.0/'),
@@ -1372,12 +1365,16 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
         next.addListener(handlePlaybackUpdate);
         await next.play();
         return;
-      } catch (_) {
+      } catch (e) {
+        playbackStatus = 'Last playback error: $e';
         try { await pending?.dispose(); } catch (_) {}
       }
     }
     if (!mounted || id != request) return;
-    setState(() { loading = false; error = 'No available stream. Try another channel.'; });
+    setState(() {
+      loading = false;
+      error = 'Unable to play this video. $playbackStatus';
+    });
   }
   void change(int delta) {
     if (queue.length < 2) return;
@@ -1464,7 +1461,6 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
           SingleChildScrollView(padding: const EdgeInsets.all(20), child: Column(mainAxisSize: MainAxisSize.min, children: [
             const Icon(Icons.error_outline, color: Colors.orange, size: 48),
             const Text('Playback failed. Source may be offline, restricted or unsupported.'),
-            if (vod && (current.url.contains('wikimedia.org') || current.url.contains('download.blender.org'))) TextButton(onPressed: () => launchUrl(Uri.https(current.group.startsWith('Series') ? 'morevnaproject.org' : 'studio.blender.org', current.group.startsWith('Series') ? '/pepper-and-carrot/' : '/films/'), mode: LaunchMode.externalApplication), child: const Text('Open official source website')),
             Text(error!, maxLines: 5, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
             TextButton(onPressed: initializePlayer, child: const Text('Retry')),
           ])) : p == null ? const Text('No video') : AspectRatio(aspectRatio: p.value.aspectRatio > 0 ? p.value.aspectRatio : 16/9, child: VideoPlayer(p)))),
