@@ -37,14 +37,22 @@ class ArchiveCatalogService {
     // Only trust the dedicated licence URL field. Free-form rights text can
     // contain misleading phrases and must not be enough to mark a title open.
     final raw = (metadata['licenseurl'] ?? '').toString().trim();
-    final value = raw.toLowerCase();
     final publicDomain = RegExp(
-      r'^https?://creativecommons\.org/publicdomain/mark/1\.0/?(?:\?.*)?
+      r'^https?://creativecommons\.org/publicdomain/mark/1\.0/?(?:\?.*)?$',
+      caseSensitive: false,
+    ).firstMatch(raw);
+    if (publicDomain != null) {
+      return (label: 'Public Domain', url: raw);
+    }
+    final match = RegExp(
+      r'^https?://creativecommons\.org/licenses/(by|by-sa)/(2\.0|2\.5|3\.0|4\.0)/?(?:\?.*)?$',
+      caseSensitive: false,
+    ).firstMatch(raw);
     if (match == null) return null;
     final kind = match.group(1)!.toLowerCase();
     return (
       label: kind == 'by' ? 'Creative Commons Attribution' : 'Creative Commons Attribution-ShareAlike',
-      url: match.group(0)!,
+      url: raw,
     );
   }
 
