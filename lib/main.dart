@@ -73,7 +73,7 @@ class _MainScreenState extends State<MainScreen> {
   bool refreshingVod = false;
   int vodRequest = 0;
   String vodStatus = '';
-  bool playlistMode = true;
+  bool playlistMode = false;
 
   String tmdbKey = '';
   String epgSourceUrl = '';
