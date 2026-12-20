@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:video_player/video_player.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'services/epg_service.dart';
 
 void main() {
   runApp(const TVPremium());
@@ -32,6 +33,10 @@ class TVPremium extends StatelessWidget {
           brightness: Brightness.dark,
         ),
         useMaterial3: true,
+        // High-contrast focus feedback for Android TV remotes and keyboards.
+        focusColor: blue.withValues(alpha: 0.32),
+        hoverColor: blue.withValues(alpha: 0.18),
+        splashColor: blue.withValues(alpha: 0.22),
       ),
       home: const MainScreen(),
     );
@@ -54,7 +59,9 @@ class _MainScreenState extends State<MainScreen> {
     setState(() { selected = i; search = ''; movieGenre = 'All'; openOnly = tmdbKey.isEmpty; });
   }
 
-  String liveCategory = 'International';
+  String liveCategory = 'FreecastHub';
+  String liveGroup = 'All';
+  bool favoritesOnly = false;
   int _loadRequest = 0;
   Timer? _refreshTimer;
   SharedPreferences? _prefs;
@@ -66,10 +73,16 @@ class _MainScreenState extends State<MainScreen> {
   bool refreshingVod = false;
   int vodRequest = 0;
   String vodStatus = '';
-  bool playlistMode = true;
+  bool playlistMode = false;
 
   String tmdbKey = '';
-  bool openOnly = false;
+  String epgSourceUrl = '';
+  EpgGuide? epgGuide;
+  bool loadingEpg = false;
+  int _epgRequest = 0;
+  Timer? _epgRefreshTimer;
+  Timer? _epgReloadTimer;
+  bool openOnly = true;
   Map<String, String> get sources => {
     ...playlists,
     ...extraPlaylists,
@@ -83,6 +96,7 @@ class _MainScreenState extends State<MainScreen> {
       setState(() {
         _prefs = prefs;
         tmdbKey = prefs.getString('tmdbKey') ?? '';
+        epgSourceUrl = prefs.getString('epgSourceUrl') ?? '';
         customPlaylist = prefs.getString('customPlaylist');
         for (final entry in ['extraPlaylists', 'webSources']) {
           try {
@@ -108,6 +122,7 @@ class _MainScreenState extends State<MainScreen> {
         }
       });
       refreshVod();
+      if (epgSourceUrl.isNotEmpty) loadEpg();
     } catch (_) {}
   }
 
@@ -126,6 +141,56 @@ class _MainScreenState extends State<MainScreen> {
     } catch (_) {
       if (mounted) showMessage('Could not save favorites.');
     }
+  }
+
+  Future<void> loadEpg() async {
+    final request = ++_epgRequest;
+    final source = epgSourceUrl;
+    if (source.isEmpty) {
+      if (mounted) setState(() { epgGuide = null; loadingEpg = false; });
+      return;
+    }
+    if (mounted) setState(() => loadingEpg = true);
+    final service = EpgService();
+    try {
+      final guide = await service.loadFromUrl(source);
+      if (mounted && request == _epgRequest) setState(() => epgGuide = guide);
+    } catch (_) {
+      if (mounted && request == _epgRequest) {
+        showMessage('EPG could not be loaded. Check the XMLTV URL.');
+      }
+    } finally {
+      service.dispose();
+      if (mounted && request == _epgRequest) setState(() => loadingEpg = false);
+    }
+  }
+
+  Future<void> configureEpg() async {
+    var input = epgSourceUrl;
+    final value = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('XMLTV / EPG source'),
+      content: TextFormField(initialValue: input, onChanged: (v) => input = v,
+        keyboardType: TextInputType.url,
+        decoration: const InputDecoration(hintText: 'https://example.com/guide.xml')),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(ctx, ''), child: const Text('Remove')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, input.trim()), child: const Text('Save'))],
+    ));
+    if (!mounted || value == null) return;
+    final uri = value.isEmpty ? null : Uri.tryParse(value);
+    if (value.isNotEmpty && (uri == null || (uri.scheme != 'https' && uri.scheme != 'http') || uri.host.isEmpty)) {
+      showMessage('Enter a valid HTTP or HTTPS XMLTV URL.');
+      return;
+    }
+    _epgRequest++;
+    setState(() { epgSourceUrl = value; epgGuide = null; loadingEpg = false; });
+    try {
+      final prefs = _prefs ?? await SharedPreferences.getInstance();
+      await prefs.setString('epgSourceUrl', value);
+    } catch (_) {
+      if (mounted) showMessage('EPG source could not be saved.');
+    }
+    if (value.isNotEmpty) await loadEpg();
   }
 
   Future<void> connectPlaylist() async {
@@ -155,6 +220,9 @@ class _MainScreenState extends State<MainScreen> {
   @override
   void dispose() {
     _refreshTimer?.cancel();
+    _epgRefreshTimer?.cancel();
+    _epgReloadTimer?.cancel();
+    _epgRequest++;
     searchController.dispose();
     super.dispose();
   }
@@ -164,20 +232,55 @@ class _MainScreenState extends State<MainScreen> {
   List<IPTVChannel> liveChannels = [];
 
   static const Map<String, String> playlists = {
+    // Public IPTV-org indexes: one combined list and grouped indexes.
+    'IPTV-org • All channels': 'https://iptv-org.github.io/iptv/index.m3u',
+    'IPTV-org • By country': 'https://iptv-org.github.io/iptv/index.country.m3u',
+    'IPTV-org • By category': 'https://iptv-org.github.io/iptv/index.category.m3u',
+    'IPTV-org • By language': 'https://iptv-org.github.io/iptv/index.language.m3u',
+    // Country playlists.
+    'Morocco': 'https://iptv-org.github.io/iptv/countries/ma.m3u',
     'Algeria': 'https://iptv-org.github.io/iptv/countries/dz.m3u',
     'Tunisia': 'https://iptv-org.github.io/iptv/countries/tn.m3u',
     'Egypt': 'https://iptv-org.github.io/iptv/countries/eg.m3u',
     'Spain': 'https://iptv-org.github.io/iptv/countries/es.m3u',
     'UK': 'https://iptv-org.github.io/iptv/countries/uk.m3u',
-    'Morocco': 'https://iptv-org.github.io/iptv/countries/ma.m3u',
     'France': 'https://iptv-org.github.io/iptv/countries/fr.m3u',
-    'News': 'https://iptv-org.github.io/iptv/categories/news.m3u',
-    'Kids': 'https://iptv-org.github.io/iptv/categories/kids.m3u',
-    'Music': 'https://iptv-org.github.io/iptv/categories/music.m3u',
-    'Sports': 'https://iptv-org.github.io/iptv/categories/sports.m3u',
-    'French': 'https://iptv-org.github.io/iptv/languages/fra.m3u',
+    // Category playlists published by IPTV-org. "XXX" is intentionally excluded.
+    'Category • Auto': 'https://iptv-org.github.io/iptv/categories/auto.m3u',
+    'Category • Business': 'https://iptv-org.github.io/iptv/categories/business.m3u',
+    'Category • Classic': 'https://iptv-org.github.io/iptv/categories/classic.m3u',
+    'Category • Comedy': 'https://iptv-org.github.io/iptv/categories/comedy.m3u',
+    'Category • Documentary': 'https://iptv-org.github.io/iptv/categories/documentary.m3u',
+    'Category • Education': 'https://iptv-org.github.io/iptv/categories/education.m3u',
+    'Category • Entertainment': 'https://iptv-org.github.io/iptv/categories/entertainment.m3u',
+    'Category • Family': 'https://iptv-org.github.io/iptv/categories/family.m3u',
+    'Category • Fashion': 'https://iptv-org.github.io/iptv/categories/fashion.m3u',
+    'Category • Food': 'https://iptv-org.github.io/iptv/categories/food.m3u',
+    'Category • General': 'https://iptv-org.github.io/iptv/categories/general.m3u',
+    'Category • Health': 'https://iptv-org.github.io/iptv/categories/health.m3u',
+    'Category • History': 'https://iptv-org.github.io/iptv/categories/history.m3u',
+    'Category • Hobby': 'https://iptv-org.github.io/iptv/categories/hobby.m3u',
+    'Category • Kids': 'https://iptv-org.github.io/iptv/categories/kids.m3u',
+    'Category • Legislative': 'https://iptv-org.github.io/iptv/categories/legislative.m3u',
+    'Category • Lifestyle': 'https://iptv-org.github.io/iptv/categories/lifestyle.m3u',
+    'Category • Local': 'https://iptv-org.github.io/iptv/categories/local.m3u',
+    'Category • Movies': 'https://iptv-org.github.io/iptv/categories/movies.m3u',
+    'Category • Music': 'https://iptv-org.github.io/iptv/categories/music.m3u',
+    'Category • News': 'https://iptv-org.github.io/iptv/categories/news.m3u',
+    'Category • Religious': 'https://iptv-org.github.io/iptv/categories/religious.m3u',
+    'Category • Shop': 'https://iptv-org.github.io/iptv/categories/shop.m3u',
+    'Category • Sport': 'https://iptv-org.github.io/iptv/categories/sport.m3u',
+    'Category • Travel': 'https://iptv-org.github.io/iptv/categories/travel.m3u',
+    'Category • Weather': 'https://iptv-org.github.io/iptv/categories/weather.m3u',
+    'Category • Other': 'https://iptv-org.github.io/iptv/categories/other.m3u',
+    'Category • XXX': 'https://iptv-org.github.io/iptv/categories/xxx.m3u',
+    // Language playlists.
     'Arabic': 'https://iptv-org.github.io/iptv/languages/ara.m3u',
-    'International': 'https://iptv-org.github.io/iptv/index.m3u',
+    'French': 'https://iptv-org.github.io/iptv/languages/fra.m3u',
+    // Additional public playlist providers retained from the previous build.
+    'FreecastHub': 'https://raw.githubusercontent.com/freecasthub/public-iptv/main/playlist.m3u',
+    'Nexonic Verified': 'https://nexonic-technologies.github.io/nexonic-iptv/playlists/verified.m3u',
+    'Free-TV': 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8',
   };
 
   @override
@@ -185,6 +288,12 @@ class _MainScreenState extends State<MainScreen> {
     super.initState();
     restorePreferences();
     loadChannels();
+    _epgRefreshTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted && selected == 1 && epgGuide != null) setState(() {});
+    });
+    _epgReloadTimer = Timer.periodic(const Duration(hours: 6), (_) {
+      if (mounted && epgSourceUrl.isNotEmpty && !loadingEpg) loadEpg();
+    });
     _refreshTimer = Timer.periodic(const Duration(minutes: 30), (_) {
       if (mounted && selected == 1 && !loadingChannels) loadChannels();
     });
@@ -364,7 +473,9 @@ class _MainScreenState extends State<MainScreen> {
         final mobile = constraints.maxWidth < 650;
 
         return Scaffold(
-          body: SafeArea(
+          body: FocusTraversalGroup(
+            policy: ReadingOrderTraversalPolicy(),
+            child: SafeArea(
             child: Row(
               children: [
                 if (!mobile) sidebar(),
@@ -377,6 +488,7 @@ class _MainScreenState extends State<MainScreen> {
                   ),
                 ),
               ],
+            ),
             ),
           ),
           bottomNavigationBar: mobile ? bottomBar() : null,
@@ -415,7 +527,7 @@ class _MainScreenState extends State<MainScreen> {
           ),
           const SizedBox(height: 8),
           const Text(
-            'Version 5.0',
+            'Version 6.0',
             style: TextStyle(color: Colors.white54),
           ),
         ],
@@ -441,7 +553,7 @@ class _MainScreenState extends State<MainScreen> {
             ),
             decoration: BoxDecoration(
               color: selected == i
-                  ? blue.withOpacity(0.85)
+                  ? blue.withValues(alpha: 0.85)
                   : Colors.transparent,
               borderRadius: BorderRadius.circular(12),
             ),
@@ -449,9 +561,13 @@ class _MainScreenState extends State<MainScreen> {
               children: [
                 Icon(icons[i], size: 21),
                 const SizedBox(width: 12),
-                Text(
-                  menus[i],
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+                Expanded(
+                  child: Text(
+                    menus[i],
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
                 ),
               ],
             ),
@@ -469,7 +585,7 @@ class _MainScreenState extends State<MainScreen> {
       ),
       child: NavigationBar(
         backgroundColor: const Color(0xFF0C1528),
-        indicatorColor: blue.withOpacity(0.25),
+        indicatorColor: blue.withValues(alpha: 0.25),
         selectedIndex: selected,
         onDestinationSelected: navigate,
         destinations: const [
@@ -643,7 +759,7 @@ class _MainScreenState extends State<MainScreen> {
           ),
           const SizedBox(height: 10),
           const Text(
-            'Connect your authorized playlist to start watching.',
+            'Free public live TV sources are ready. Choose Live TV to browse.',
             style: TextStyle(color: Colors.white54),
           ),
         ],
@@ -680,9 +796,12 @@ class _MainScreenState extends State<MainScreen> {
 
   Widget liveTvPage(bool mobile) {
     final query = search.trim().toLowerCase();
-    final filtered = liveChannels.where((channel) => (playlists.containsKey(liveCategory) || mediaKind(channel) == 0) &&
-        (channel.name.toLowerCase().contains(query) ||
-        channel.group.toLowerCase().contains(query))).toList();
+    final available = liveChannels.where((channel) => playlists.containsKey(liveCategory) || mediaKind(channel) == 0).toList();
+    final groups = available.map((channel) => channel.group.trim()).where((group) => group.isNotEmpty).toSet().toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    final filtered = available.where((channel) =>
+        (!favoritesOnly || savedChannels.containsKey(channel.url)) &&
+        (liveGroup == 'All' || channel.group.trim() == liveGroup) &&
+        (channel.name.toLowerCase().contains(query) || channel.group.toLowerCase().contains(query))).toList();
     return Padding(
       padding: EdgeInsets.all(mobile ? 16 : 28),
       child: Column(
@@ -697,14 +816,33 @@ class _MainScreenState extends State<MainScreen> {
               selected: liveCategory == category,
               onSelected: (value) {
                 if (!value || liveCategory == category) return;
-                setState(() => liveCategory = category);
+                setState(() { liveCategory = category; liveGroup = 'All'; });
                 loadChannels();
               },
             )).toList(),
           )),
+          if (groups.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+              ChoiceChip(label: const Text('All'), selected: liveGroup == 'All', onSelected: (_) => setState(() => liveGroup = 'All')),
+              const SizedBox(width: 6),
+              ...groups.map((group) => Padding(padding: const EdgeInsets.only(right: 6), child: ChoiceChip(
+                label: Text(group, maxLines: 1, overflow: TextOverflow.ellipsis),
+                selected: liveGroup == group,
+                onSelected: (_) => setState(() => liveGroup = group),
+              ))),
+            ])),
+          ],
           const SizedBox(height: 8),
           Row(children: [
-            Expanded(child: Text('${filtered.length} channels')),
+            Expanded(child: Text('${filtered.length} channels · ${liveGroup == 'All' ? 'All groups' : liveGroup}')),
+            FilterChip(
+              avatar: Icon(favoritesOnly ? Icons.favorite : Icons.favorite_border, size: 16),
+              label: const Text('Favorites'),
+              selected: favoritesOnly,
+              onSelected: (value) => setState(() => favoritesOnly = value),
+            ),
+            const SizedBox(width: 8),
             IconButton(onPressed: loadingChannels ? null : loadChannels,
                 tooltip: 'Refresh channels', icon: const Icon(Icons.refresh)),
           ]),
@@ -724,7 +862,7 @@ class _MainScreenState extends State<MainScreen> {
                         crossAxisCount: mobile ? 1 : 2,
                         crossAxisSpacing: 14,
                         mainAxisSpacing: 14,
-                        mainAxisExtent: 90,
+                        mainAxisExtent: 112,
                       ),
                       itemCount: filtered.length,
                       itemBuilder: (context, i) => liveChannelCard(filtered[i], queue: filtered),
@@ -760,6 +898,12 @@ class _MainScreenState extends State<MainScreen> {
                     style: const TextStyle(fontWeight: FontWeight.bold)),
                 Text(channel.group, maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                if (epgGuide?.nowPlaying(channel.channelId, DateTime.now().toUtc()) case final current?)
+                  Text('NOW: ${current.title}', maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.lightBlueAccent, fontSize: 11)),
+                if (epgGuide?.nextProgramme(channel.channelId, DateTime.now().toUtc()) case final next?)
+                  Text('NEXT: ${next.title}', maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white38, fontSize: 10)),
               ],
             )),
             IconButton(tooltip: 'Favorite', onPressed: () => toggleChannel(channel),
@@ -793,7 +937,7 @@ class _MainScreenState extends State<MainScreen> {
     return Column(children: [
       Wrap(children: [
         ChoiceChip(label: const Text('My playlists'), selected: playlistMode, onSelected: (_) => setState(() => playlistMode = true)),
-        ChoiceChip(label: const Text('Open / TMDB'), selected: !playlistMode, onSelected: (_) => setState(() => playlistMode = false)),
+        ChoiceChip(label: const Text('Free movies / series'), selected: !playlistMode, onSelected: (_) => setState(() => playlistMode = false)),
         TextButton(onPressed: () => openWebSources(), child: const Text('Web sources')),
       ]),
       Expanded(child: playlistMode ? vodPage(mobile, tv) : originalCatalogPage(mobile, tv)),
@@ -801,20 +945,21 @@ class _MainScreenState extends State<MainScreen> {
   }
 
   Widget originalCatalogPage(bool mobile, bool tv) {
-    if (openOnly || tmdbKey.isEmpty) return Column(children: [
+    if (openOnly || tmdbKey.isEmpty) {
+      return Column(children: [
       Wrap(alignment: WrapAlignment.center, children: [
-        TextButton(onPressed: configureTmdb, child: const Text('TMDB key')),
-        TextButton(onPressed: tmdbKey.isEmpty ? null : () => setState(() => openOnly = false), child: const Text('TMDB catalogue')),
+
+
         TextButton(onPressed: () => launchUrl(Uri.https('watch.plex.tv', tv ? '/tv' : '/movies'), mode: LaunchMode.externalApplication), child: const Text('Plex – free options')),
       ]),
       Expanded(child: tv ? seriesPage(mobile) : moviesPage(mobile)),
-    ]);
+      ]);
+    }
     return Column(children: [
       Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        TextButton(onPressed: configureTmdb, child: const Text('TMDB key')),
-        TextButton(onPressed: () => setState(() => openOnly = true), child: const Text('Open films / series')),
+
       ]),
-      Expanded(child: TmdbCatalog(key: ValueKey('${tv}_$tmdbKey'), apiKey: tmdbKey, tv: tv, query: search, mobile: mobile)),
+      Expanded(child: TmdbCatalog(key: ValueKey('${tv}_$tmdbKey'), apiKey: tmdbKey, tv: tv, query: search, mobile: mobile, playlistItems: vodSources.values.expand((items) => items).toList())),
     ]);
   }
 
@@ -907,20 +1052,13 @@ class _MainScreenState extends State<MainScreen> {
           ...episodeTitles.entries.map((e) => ListTile(
             contentPadding: EdgeInsets.zero,
             title: Text('Episode ${e.key}: ${e.value}'),
-            subtitle: Text(e.key == 6 ? 'In-app player' : 'Official source page'),
-            trailing: Icon(e.key == 6 ? Icons.play_circle : Icons.info_outline, color: blue),
-            onTap: () {
-              if (e.key == 6) {
-                Navigator.pop(ctx);
-                Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChannelPlayerPage(channel: playableEpisode, onDemand: true)));
-              } else {
-                showDialog<void>(context: ctx, builder: (info) => AlertDialog(
-                  title: Text(e.value),
-                  content: SelectableText('Direct video not verified. Copy this official page into your browser:\nhttps://morevnaproject.org/pepper-and-carrot/episode-${e.key}/'),
-                  actions: [TextButton(onPressed: () => Navigator.pop(info), child: const Text('Close'))],
-                ));
-              }
-            },
+            subtitle: Text(e.key == 6 ? 'Available in the in-app player' : 'Not yet available for in-app playback'),
+            trailing: Icon(e.key == 6 ? Icons.play_circle : Icons.lock_outline, color: e.key == 6 ? blue : Colors.white38),
+            enabled: e.key == 6,
+            onTap: e.key == 6 ? () {
+              Navigator.pop(ctx);
+              Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChannelPlayerPage(channel: playableEpisode, onDemand: true)));
+            } : null,
           )),
           const SizedBox(height: 8),
           const SelectableText('Credits: Morevna Project, David Revoy, Nikolai Mamashev and Gregoire Lourme. Episode 6: CC BY-SA 4.0. Source: Wikimedia Commons / Morevna Project. https://creativecommons.org/licenses/by-sa/4.0/'),
@@ -956,7 +1094,8 @@ class _MainScreenState extends State<MainScreen> {
           ListTile(leading: const Icon(Icons.playlist_add), title: const Text('Manage M3U sources'), onTap: () => manageSources(false)),
           ListTile(leading: const Icon(Icons.language), title: const Text('Manage web sources'), onTap: () => manageSources(true)),
           ListTile(leading: const Icon(Icons.public), title: const Text('Open web sources'), onTap: openWebSources),
-          ListTile(leading: const Icon(Icons.key), title: const Text('TMDB API key'), subtitle: Text(tmdbKey.isEmpty ? 'Not configured' : 'Configured on this device'), onTap: configureTmdb),
+
+          ListTile(leading: const Icon(Icons.event_note), title: const Text('XMLTV / EPG guide'), subtitle: Text(epgSourceUrl.isEmpty ? 'Not configured' : loadingEpg ? 'Loading guide…' : '${epgGuide?.channels.length ?? 0} channels in guide'), onTap: configureEpg, trailing: IconButton(tooltip: 'Refresh EPG', onPressed: epgSourceUrl.isEmpty || loadingEpg ? null : loadEpg, icon: const Icon(Icons.refresh))),
           const SizedBox(height: 20),
           settingTile(
             Icons.playlist_play,
@@ -976,7 +1115,7 @@ class _MainScreenState extends State<MainScreen> {
           settingTile(
             Icons.info_outline,
             'About TV PREMIUM',
-            'Version 5.0',
+            'Version 6.0',
           ),
           const SizedBox(height: 20),
           ElevatedButton.icon(
@@ -1178,7 +1317,7 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
   String? error;
   int sourceIndex = 0;
   String playbackStatus = '';
-  bool loading = true, full = false;
+  bool loading = true, full = false, advancingToNext = false;
   double volume = 1, previousVolume = 1;
   int request = 0;
   late final List<IPTVChannel> queue;
@@ -1193,10 +1332,20 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
     if (index < 0) { queue.add(widget.channel); index = queue.length - 1; }
     initializePlayer();
   }
+  void handlePlaybackUpdate() {
+    final active = controller;
+    if (!mounted || !vod || advancingToNext || active == null || !active.value.isCompleted) return;
+    if (index >= queue.length - 1) return;
+    advancingToNext = true;
+    change(1);
+  }
+
   Future<void> initializePlayer() async {
     final id = ++request;
     final item = current;
     final old = controller;
+    advancingToNext = false;
+    old?.removeListener(handlePlaybackUpdate);
     setState(() { controller = null; loading = true; error = null; });
     await old?.dispose();
     final candidates = [item, ...item.alternatives];
@@ -1211,16 +1360,21 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
         await next.initialize().timeout(const Duration(seconds: 20));
         if (!mounted || id != request) { await next.dispose(); return; }
         await next.setVolume(volume);
-        await next.play();
         if (!mounted || id != request) { await next.dispose(); return; }
         setState(() { controller = next; loading = false; sourceIndex = (sourceIndex + attempt) % candidates.length; });
+        next.addListener(handlePlaybackUpdate);
+        await next.play();
         return;
-      } catch (_) {
+      } catch (e) {
+        playbackStatus = 'Last playback error: $e';
         try { await pending?.dispose(); } catch (_) {}
       }
     }
     if (!mounted || id != request) return;
-    setState(() { loading = false; error = 'No available stream. Try another channel.'; });
+    setState(() {
+      loading = false;
+      error = 'Unable to play this video. $playbackStatus';
+    });
   }
   void change(int delta) {
     if (queue.length < 2) return;
@@ -1239,28 +1393,96 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
   @override
   void dispose() {
     request++;
+    controller?.removeListener(handlePlaybackUpdate);
     controller?.dispose();
     if (full) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
+  String formatPlaybackTime(Duration duration) {
+    final totalSeconds = duration.inSeconds;
+    final hours = totalSeconds ~/ 3600;
+    final minutes = (totalSeconds % 3600) ~/ 60;
+    final seconds = totalSeconds % 60;
+    final mm = minutes.toString().padLeft(2, '0');
+    final ss = seconds.toString().padLeft(2, '0');
+    return hours > 0 ? '${hours}:$mm:$ss' : '$mm:$ss';
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = controller;
     return Scaffold(backgroundColor: Colors.black,
       appBar: full ? null : AppBar(title: Text(current.name, overflow: TextOverflow.ellipsis)),
-      body: SafeArea(child: Column(children: [
+      body: CallbackShortcuts(
+        bindings: <ShortcutActivator, VoidCallback>{
+          const SingleActivator(LogicalKeyboardKey.space): () {
+            final active = controller;
+            if (active == null || !active.value.isInitialized) return;
+            if (active.value.isPlaying) {
+              active.pause();
+            } else {
+              active.play();
+            }
+          },
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () {
+            final active = controller;
+            if (active == null || !active.value.isInitialized) return;
+            if (vod) {
+              final target = active.value.position - const Duration(seconds: 10);
+              active.seekTo(target < Duration.zero ? Duration.zero : target);
+            } else {
+              change(-1);
+            }
+          },
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () {
+            final active = controller;
+            if (active == null || !active.value.isInitialized) return;
+            if (vod) {
+              final target = active.value.position + const Duration(seconds: 10);
+              active.seekTo(target > active.value.duration ? active.value.duration : target);
+            } else {
+              change(1);
+            }
+          },
+          const SingleActivator(LogicalKeyboardKey.arrowUp): () {
+            setVolume((volume + 0.1).clamp(0.0, 1.0).toDouble());
+          },
+          const SingleActivator(LogicalKeyboardKey.arrowDown): () {
+            setVolume((volume - 0.1).clamp(0.0, 1.0).toDouble());
+          },
+          const SingleActivator(LogicalKeyboardKey.escape): () {
+            Navigator.of(context).maybePop();
+          },
+        },
+        child: Focus(
+          autofocus: true,
+          child: SafeArea(child: Column(children: [
         Expanded(child: Center(child: loading ? Column(mainAxisSize: MainAxisSize.min, children: [const CircularProgressIndicator(), const SizedBox(height: 12), Text(playbackStatus)]) : error != null ?
           SingleChildScrollView(padding: const EdgeInsets.all(20), child: Column(mainAxisSize: MainAxisSize.min, children: [
             const Icon(Icons.error_outline, color: Colors.orange, size: 48),
             const Text('Playback failed. Source may be offline, restricted or unsupported.'),
-            if (vod && (current.url.contains('wikimedia.org') || current.url.contains('download.blender.org'))) TextButton(onPressed: () => launchUrl(Uri.https(current.group.startsWith('Series') ? 'morevnaproject.org' : 'studio.blender.org', current.group.startsWith('Series') ? '/pepper-and-carrot/' : '/films/'), mode: LaunchMode.externalApplication), child: const Text('Open official source website')),
             Text(error!, maxLines: 5, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
             TextButton(onPressed: initializePlayer, child: const Text('Retry')),
           ])) : p == null ? const Text('No video') : AspectRatio(aspectRatio: p.value.aspectRatio > 0 ? p.value.aspectRatio : 16/9, child: VideoPlayer(p)))),
         if (p != null) ValueListenableBuilder<VideoPlayerValue>(valueListenable: p, builder: (_, v, __) => Column(mainAxisSize: MainAxisSize.min, children: [
           if (v.hasError) TextButton(onPressed: () { sourceIndex = (sourceIndex + 1) % (current.alternatives.length + 1); initializePlayer(); }, child: const Text('Playback error – retry / next source')),
            if (v.isBuffering) const LinearProgressIndicator(),
-          if (vod && v.duration.inMilliseconds > 0) VideoProgressIndicator(p, allowScrubbing: true, padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8)),
+          if (vod && v.duration.inMilliseconds > 0) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(formatPlaybackTime(v.position),
+                    style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                  Text(formatPlaybackTime(v.duration),
+                    style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                ],
+              ),
+            ),
+            VideoProgressIndicator(p, allowScrubbing: true,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8)),
+          ],
           IconButton(tooltip: 'Play / Pause', onPressed: () { if (v.isPlaying) { p.pause(); } else { p.play(); } }, icon: Icon(v.isPlaying ? Icons.pause_circle : Icons.play_circle, size: 40)),
         ])),
         Row(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -1272,6 +1494,8 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
           IconButton(tooltip: 'Full screen', onPressed: toggleFull, icon: Icon(full ? Icons.fullscreen_exit : Icons.fullscreen)),
         ]),
       ])),
+        ),
+      ),
     );
   }
 }
@@ -1280,7 +1504,8 @@ class _ChannelPlayerPageState extends State<ChannelPlayerPage> {
 class TmdbCatalog extends StatefulWidget {
   final String apiKey, query;
   final bool tv, mobile;
-  const TmdbCatalog({super.key, required this.apiKey, required this.query, required this.tv, required this.mobile});
+  final List<IPTVChannel> playlistItems;
+  const TmdbCatalog({super.key, required this.apiKey, required this.query, required this.tv, required this.mobile, required this.playlistItems});
   @override
   State<TmdbCatalog> createState() => _TmdbCatalogState();
 }
@@ -1333,9 +1558,56 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
     }
   }
   String title(Map<String, dynamic> m) => (m['title'] ?? m['name'] ?? 'Unknown').toString();
+
+  IPTVChannel? findMovieSource(Map<String, dynamic> movie) {
+    final expectedTitles = {
+      for (final value in [movie['title'], movie['original_title']])
+        if (value is String && value.trim().isNotEmpty)
+          value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim(),
+    }..remove('');
+    if (expectedTitles.isEmpty) return null;
+    final releaseDate = (movie['release_date'] ?? '').toString();
+    final year = releaseDate.length >= 4 ? releaseDate.substring(0, 4) : '';
+    for (final channel in widget.playlistItems) {
+      final group = channel.group.toLowerCase();
+      final path = Uri.tryParse(channel.url)?.path.toLowerCase() ?? '';
+      final isSeries = RegExp(r'\b(series|tv shows|episodes)\b').hasMatch(group) || RegExp(r'\bs\d{1,2}e\d{1,3}\b', caseSensitive: false).hasMatch(channel.name);
+      final isMovie = RegExp(r'\b(movies|films|vod|cinema)\b').hasMatch(group) || RegExp(r'\.(mp4|mkv|webm|mov)$').hasMatch(path);
+      if (isSeries || !isMovie) continue;
+      final candidate = ' ${channel.name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim()} ';
+      if (!expectedTitles.any((title) => candidate.contains(' $title '))) continue;
+      final sourceYear = RegExp(r'\b(19|20)\d{2}\b').firstMatch(channel.name)?.group(0);
+      if (year.isNotEmpty && sourceYear != null && sourceYear != year) continue;
+      return channel;
+    }
+    return null;
+  }
+
+  IPTVChannel? findEpisodeSource(String seriesTitle, int season, int episode) {
+    if (season < 0 || episode < 1) return null;
+    String normalize(String value) => value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+    const stopWords = {'the', 'and', 'for', 'of', 'a', 'an', 'to', 'in', 'on'};
+    final words = normalize(seriesTitle).split(' ')
+        .where((word) => word.isNotEmpty && !stopWords.contains(word)).toList();
+    if (words.isEmpty) return null;
+    final episodePatterns = [
+      RegExp(r'\bs0*' + season.toString() + r'e0*' + episode.toString() + r'\b', caseSensitive: false),
+      RegExp(r'\bseason\s+0*' + season.toString() + r'\s+episode\s+0*' + episode.toString() + r'\b', caseSensitive: false),
+      RegExp(r'\b' + season.toString() + r'x0*' + episode.toString() + r'\b', caseSensitive: false),
+    ];
+    for (final channel in widget.playlistItems) {
+      final metadata = '${channel.name} ${channel.group}';
+      final candidateWords = normalize(metadata).split(' ').toSet();
+      if (!words.every(candidateWords.contains)) continue;
+      if (episodePatterns.any((pattern) => pattern.hasMatch(metadata))) return channel;
+    }
+    return null;
+  }
+
   Future<void> details(Map<String, dynamic> m) async {
     final id = m['id'];
     if (id is! int) return;
+    final movieSource = widget.tv ? null : findMovieSource(m);
     final detailFuture = getData('$kind/$id');
     final providerFuture = getData('$kind/$id/watch/providers');
     final trailerFuture = getData('$kind/$id/videos');
@@ -1344,6 +1616,14 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
       content: SizedBox(width: 480, child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text((m['overview'] ?? '').toString()),
         Text('Rating: ${m['vote_average']} • ${m['release_date'] ?? m['first_air_date'] ?? ''}'),
+        if (movieSource != null) Padding(padding: const EdgeInsets.only(top: 12), child: FilledButton.icon(
+          onPressed: () {
+            Navigator.pop(ctx);
+            Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChannelPlayerPage(channel: movieSource, queue: [movieSource], onDemand: true)));
+          },
+          icon: const Icon(Icons.play_arrow), label: const Text('PLAY FROM MY PLAYLIST'),
+        )),
+        if (!widget.tv && movieSource == null) const Padding(padding: EdgeInsets.only(top: 8), child: Text('No matching movie stream found in your playlists. Add an authorized M3U VOD source to enable playback.')),
         const SizedBox(height: 12),
         FutureBuilder<Map<String, dynamic>>(future: detailFuture, builder: (_, snap) {
           if (snap.hasError) return const Text('Details unavailable');
@@ -1353,7 +1633,7 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
           return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (seasons is List) ...seasons.whereType<Map<String, dynamic>>().map((season) => ExpansionTile(
               title: Text('${season['name']} (${season['episode_count']} episodes)'),
-              children: [TextButton(onPressed: () => episodes(id, season['season_number']), child: const Text('View episodes'))],
+              children: [TextButton(onPressed: () => episodes(id, season['season_number'], title(m)), child: const Text('View episodes'))],
             )),
           ]);
         }),
@@ -1395,13 +1675,29 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
     }
     if (!opened && mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not open browser.')));
   }
-  void episodes(int id, dynamic season) {
-    showDialog<void>(context: context, builder: (ctx) => AlertDialog(title: Text('Season $season'),
-      content: SizedBox(width: 480, child: FutureBuilder<Map<String, dynamic>>(future: getData('tv/$id/season/$season'), builder: (_, snap) {
+  void episodes(int id, dynamic season, String seriesTitle) {
+    final seasonNumber = season is num ? season.toInt() : int.tryParse('$season') ?? 0;
+    showDialog<void>(context: context, builder: (ctx) => AlertDialog(title: Text('Season $seasonNumber'),
+      content: SizedBox(width: 480, child: FutureBuilder<Map<String, dynamic>>(future: getData('tv/$id/season/$seasonNumber'), builder: (_, snap) {
         if (snap.hasError) return const Text('Episodes unavailable');
         if (!snap.hasData) return const LinearProgressIndicator();
         final rows = snap.data!['episodes'] as List? ?? [];
-        return SingleChildScrollView(child: Column(children: rows.map((e) => ListTile(title: Text('${e['episode_number']}. ${e['name']}'), subtitle: Text((e['overview'] ?? '').toString()))).toList()));
+        if (rows.isEmpty) return const Text('No episodes listed for this season.');
+        return SingleChildScrollView(child: Column(children: rows.map((raw) {
+          final episode = raw as Map<String, dynamic>;
+          final number = (episode['episode_number'] as num?)?.toInt() ?? 0;
+          final source = findEpisodeSource(seriesTitle, seasonNumber, number);
+          return ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('$number. ${episode['name'] ?? 'Episode'}'),
+            subtitle: Text(source != null ? 'Matching playlist stream found' : 'No matching stream in your playlists'),
+            trailing: Icon(source != null ? Icons.play_circle_fill : Icons.info_outline, color: source != null ? blue : Colors.white38),
+            onTap: source == null ? null : () {
+              Navigator.pop(ctx);
+              Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChannelPlayerPage(channel: source, queue: [source], onDemand: true)));
+            },
+          );
+        }).toList()));
       })), actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))]));
   }
   @override
