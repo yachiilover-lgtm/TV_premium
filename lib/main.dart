@@ -1762,6 +1762,7 @@ class _ArchiveCatalogState extends State<ArchiveCatalog> {
   @override
   void dispose() {
     requestId++;
+    service.dispose();
     super.dispose();
   }
 
