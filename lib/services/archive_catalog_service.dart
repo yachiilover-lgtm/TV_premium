@@ -106,7 +106,7 @@ class ArchiveCatalogService {
       final title = (metadata['title'] ?? doc['title'] ?? identifier).toString().trim();
       final yearValue = metadata['year'] ?? doc['year'] ?? '';
       final description = (metadata['description'] ?? '').toString()
-          .replaceAll(RegExp(r'<[^>]*>'), ' ').replaceAll(RegExp(r'\\s+'), ' ').trim();
+          .replaceAll(RegExp(r'<[^>]*>'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
       final encodedPath = fileName.split('/').map(Uri.encodeComponent).join('/');
       return ArchiveFilm(
         identifier: identifier,
