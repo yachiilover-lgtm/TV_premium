@@ -67,16 +67,17 @@ class ArchiveCatalogService {
     final q = terms.isEmpty
         ? 'mediatype:movies'
         : 'mediatype:movies AND title:"${terms.replaceAll('"', '').replaceAll('\\', ' ')}"';
-    final searchUri = Uri.https('archive.org', '/advancedsearch.php', {
+    final base = Uri.https('archive.org', '/advancedsearch.php', {
       'q': q,
       'rows': '16',
       'page': '1',
       'output': 'json',
-      'sort[]': 'downloads desc',
-      'fl[]': 'identifier',
-      'fl[]': 'title',
-      'fl[]': 'year',
     });
+    // Advanced Search accepts repeated fl[] keys; a Map cannot represent them.
+    final searchUri = Uri.parse(
+      '${base.toString()}&sort%5B%5D=downloads%20desc'
+      '&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=year',
+    );
     final searchData = await _getJson(searchUri);
     final docs = ((searchData['response'] as Map?)?['docs'] as List?) ?? const [];
     final results = await Future.wait(docs.whereType<Map<String, dynamic>>().map(_loadFilm));
@@ -92,7 +93,7 @@ class ArchiveCatalogService {
       final licence = verifiedLicence(metadata);
       if (licence == null) return null;
 
-      final files = (data['files'] as List?)?.whereType<Map<String, dynamic>>() ?? const Iterable.empty();
+      final files = (data['files'] as List? ?? const []).whereType<Map<String, dynamic>>();
       final playable = files.where((file) {
         final name = file['name'];
         final format = (file['format'] ?? '').toString().toLowerCase();
@@ -101,7 +102,6 @@ class ArchiveCatalogService {
              format.contains('h264') || format.isEmpty);
       }).toList();
       if (playable.isEmpty) return null;
-      playable.sort((a, b) => ((a['size'] as String?) ?? '0').compareTo((b['size'] as String?) ?? '0'));
       final fileName = playable.first['name'] as String;
       final title = (metadata['title'] ?? doc['title'] ?? identifier).toString().trim();
       final yearValue = metadata['year'] ?? doc['year'] ?? '';
