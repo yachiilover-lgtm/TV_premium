@@ -8,6 +8,7 @@ import 'package:video_player/video_player.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'services/epg_service.dart';
+import 'services/archive_catalog_service.dart';
 
 void main() {
   runApp(const TVPremium());
@@ -74,6 +75,7 @@ class _MainScreenState extends State<MainScreen> {
   int vodRequest = 0;
   String vodStatus = '';
   bool playlistMode = false;
+  bool archiveMode = false;
 
   String tmdbKey = '';
   String epgSourceUrl = '';
@@ -936,11 +938,12 @@ class _MainScreenState extends State<MainScreen> {
   Widget catalogPage(bool mobile, bool tv) {
     return Column(children: [
       Wrap(children: [
-        ChoiceChip(label: const Text('My playlists'), selected: playlistMode, onSelected: (_) => setState(() => playlistMode = true)),
-        ChoiceChip(label: const Text('Free movies / series'), selected: !playlistMode, onSelected: (_) => setState(() => playlistMode = false)),
+        ChoiceChip(label: const Text('My playlists'), selected: playlistMode && !archiveMode, onSelected: (_) => setState(() { playlistMode = true; archiveMode = false; })),
+        ChoiceChip(label: const Text('Free movies / series'), selected: !playlistMode && !archiveMode, onSelected: (_) => setState(() { playlistMode = false; archiveMode = false; })),
+        if (!tv) ChoiceChip(label: const Text('Open-license films'), selected: archiveMode, onSelected: (_) => setState(() { playlistMode = false; archiveMode = true; })),
         TextButton(onPressed: () => openWebSources(), child: const Text('Web sources')),
       ]),
-      Expanded(child: playlistMode ? vodPage(mobile, tv) : originalCatalogPage(mobile, tv)),
+      Expanded(child: archiveMode && !tv ? ArchiveCatalog(query: search, mobile: mobile) : playlistMode ? vodPage(mobile, tv) : originalCatalogPage(mobile, tv)),
     ]);
   }
 
@@ -1724,6 +1727,119 @@ class _TmdbCatalogState extends State<TmdbCatalog> {
       if (!busy && error == null && items.isEmpty) const Padding(padding: EdgeInsets.all(12), child: Text('No titles found. Try another filter or Open films / series.')),
       if (!busy && page < total && page < 500) TextButton(onPressed: () => load(more: true), child: const Text('Load more')),
     ]);
+  }
+}
+
+
+class ArchiveCatalog extends StatefulWidget {
+  final String query;
+  final bool mobile;
+  const ArchiveCatalog({super.key, required this.query, required this.mobile});
+
+  @override
+  State<ArchiveCatalog> createState() => _ArchiveCatalogState();
+}
+
+class _ArchiveCatalogState extends State<ArchiveCatalog> {
+  final ArchiveCatalogService service = ArchiveCatalogService();
+  List<ArchiveFilm> films = [];
+  bool loading = false;
+  String? error;
+  int requestId = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  @override
+  void didUpdateWidget(covariant ArchiveCatalog oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.query != widget.query) load();
+  }
+
+  @override
+  void dispose() {
+    requestId++;
+    super.dispose();
+  }
+
+  Future<void> load() async {
+    final id = ++requestId;
+    setState(() { loading = true; error = null; });
+    try {
+      final result = await service.search(query: widget.query);
+      if (!mounted || id != requestId) return;
+      setState(() { films = result; loading = false; });
+    } catch (_) {
+      if (!mounted || id != requestId) return;
+      setState(() { loading = false; error = 'Could not load the open-license film catalogue.'; });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.all(widget.mobile ? 16 : 28),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Expanded(child: Text('Open-license films', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
+          IconButton(tooltip: 'Refresh catalogue', onPressed: loading ? null : load, icon: const Icon(Icons.refresh)),
+        ]),
+        const Text('Internet Archive • Only items with a verified public-domain or CC BY / CC BY-SA licence are shown.',
+          style: TextStyle(color: Colors.white60)),
+        if (loading) const LinearProgressIndicator(),
+        if (error != null) TextButton(onPressed: load, child: Text('$error Retry')),
+        Expanded(child: films.isEmpty
+          ? Center(child: Text(loading ? 'Checking licences and video files…' : error ?? 'No verified films found. Try another search.'))
+          : GridView.builder(
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: widget.mobile ? 2 : 4,
+                crossAxisSpacing: 12, mainAxisSpacing: 12, mainAxisExtent: 250),
+              itemCount: films.length,
+              itemBuilder: (_, index) {
+                final film = films[index];
+                final channel = IPTVChannel(name: film.title, group: 'Open-license films',
+                  url: film.streamUrl, logo: film.posterUrl);
+                return Material(color: panel, borderRadius: BorderRadius.circular(14),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => showDialog<void>(context: context, builder: (ctx) => AlertDialog(
+                      title: Text(film.title),
+                      content: SingleChildScrollView(child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                          if (film.year.isNotEmpty) Text('Year: ${film.year}'),
+                          if (film.description.isNotEmpty) Text(film.description),
+                          const SizedBox(height: 10),
+                          Text('Verified licence: ${film.licenseLabel}'),
+                          SelectableText(film.licenseUrl),
+                        ],
+                      )),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+                        FilledButton.icon(onPressed: () {
+                          Navigator.pop(ctx);
+                          Navigator.of(context).push(MaterialPageRoute(builder: (_) =>
+                            ChannelPlayerPage(channel: channel, queue: [channel], onDemand: true)));
+                        }, icon: const Icon(Icons.play_arrow), label: const Text('Play in app')),
+                      ],
+                    )),
+                    child: Column(children: [
+                      Expanded(child: SizedBox(width: double.infinity,
+                        child: Image.network(film.posterUrl, fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => const Center(child: Icon(Icons.movie, size: 48))))),
+                      Padding(padding: const EdgeInsets.all(8), child: Text(film.title,
+                        maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center)),
+                      const Padding(padding: EdgeInsets.only(bottom: 8),
+                        child: Text('VERIFIED OPEN LICENCE', style: TextStyle(color: blue, fontSize: 10))),
+                    ]),
+                  ),
+                );
+              },
+            )),
+      ]),
+    );
   }
 }
 
