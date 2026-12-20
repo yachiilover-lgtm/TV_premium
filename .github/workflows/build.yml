@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - feature/v6-epg-foundation
+      - feature/open-license-vod
   pull_request:
     branches:
       - main
