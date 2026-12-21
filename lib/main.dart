@@ -522,10 +522,12 @@ class _MainScreenState extends State<MainScreen> {
             ),
           ),
           const SizedBox(height: 40),
-          ...List.generate(menus.length, (i) {
-            return menuItem(i);
-          }),
-          const Spacer(),
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.zero,
+              children: List.generate(menus.length, (i) => menuItem(i)),
+            ),
+          ),
           const Text(
             'PREMIUM EXPERIENCE',
             style: TextStyle(color: Colors.white38, fontSize: 10),
