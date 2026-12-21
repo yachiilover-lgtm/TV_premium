@@ -13,6 +13,7 @@ dependencies:
 
   cupertino_icons: ^1.0.8
   video_player: ^2.10.0
+  just_audio: ^0.10.6
   shared_preferences: ^2.5.3
   http: ^1.2.2
   xml: ^6.5.0
