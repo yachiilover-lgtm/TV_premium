@@ -213,7 +213,7 @@ class _MusicPageState extends State<MusicPage> {
               final duration = durationSnap.data ?? Duration.zero;
               final position = positionSnap.data ?? Duration.zero;
               final max = duration.inMilliseconds.toDouble();
-              final value = position.inMilliseconds.toDouble().clamp(0.0, max > 0 ? max : 1.0);
+              final value = position.inMilliseconds.toDouble().clamp(0.0, max > 0 ? max : 1.0).toDouble();
               return Row(children: [
                 Text(_time(position), style: const TextStyle(fontSize: 10, color: Colors.white54)),
                 Expanded(child: Slider(
