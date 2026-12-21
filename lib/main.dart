@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'services/epg_service.dart';
 import 'services/archive_catalog_service.dart';
+import 'music_page.dart';
 
 void main() {
   runApp(const TVPremium());
@@ -421,6 +422,7 @@ class _MainScreenState extends State<MainScreen> {
     'Live TV',
     'Movies',
     'Series',
+    'Music',
     'Favorites',
     'Settings',
   ];
@@ -430,6 +432,7 @@ class _MainScreenState extends State<MainScreen> {
     Icons.live_tv_rounded,
     Icons.movie_rounded,
     Icons.video_library_rounded,
+    Icons.music_note_rounded,
     Icons.favorite_rounded,
     Icons.settings_rounded,
   ];
@@ -609,6 +612,11 @@ class _MainScreenState extends State<MainScreen> {
             label: 'Series',
           ),
           NavigationDestination(
+            icon: Icon(Icons.music_note_outlined),
+            selectedIcon: Icon(Icons.music_note),
+            label: 'Music',
+          ),
+          NavigationDestination(
             icon: Icon(Icons.favorite_outline),
             label: 'Favorites',
           ),
@@ -677,8 +685,10 @@ class _MainScreenState extends State<MainScreen> {
       case 3:
         return catalogPage(mobile, true);
       case 4:
-        return favoritesPage(mobile);
+        return MusicPage(query: search, mobile: mobile);
       case 5:
+        return favoritesPage(mobile);
+      case 6:
         return settingsPage(mobile);
       default:
         return homePage(mobile);
@@ -749,8 +759,9 @@ class _MainScreenState extends State<MainScreen> {
               categoryCard('Live TV', Icons.live_tv, 1),
               categoryCard('Movies', Icons.movie, 2),
               categoryCard('Series', Icons.video_library, 3),
-              categoryCard('Favorites', Icons.favorite, 4),
-              categoryCard('Settings', Icons.settings, 5),
+              categoryCard('Music', Icons.music_note, 4),
+              categoryCard('Favorites', Icons.favorite, 5),
+              categoryCard('Settings', Icons.settings, 6),
               categoryCard('Home', Icons.home, 0),
             ],
           ),
