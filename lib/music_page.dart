@@ -34,7 +34,7 @@ class AudiusTrack {
     final title = (json['title'] ?? 'Untitled track').toString();
     final artist = (user['name'] ?? user['handle'] ?? 'Audius artist').toString();
     final duration = json['duration'];
-    final streamable = json['isStreamable'];
+    final streamable = json['is_streamable'] ?? json['isStreamable'];
     if (id.isEmpty || (streamable != true && streamable != 'true')) {
       throw const FormatException('Track is not publicly streamable');
     }
