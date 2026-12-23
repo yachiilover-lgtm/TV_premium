@@ -953,7 +953,7 @@ class _MainScreenState extends State<MainScreen> {
       Wrap(children: [
         ChoiceChip(label: const Text('My playlists'), selected: playlistMode && !archiveMode, onSelected: (_) => setState(() { playlistMode = true; archiveMode = false; })),
         ChoiceChip(label: const Text('Free movies / series'), selected: !playlistMode && !archiveMode, onSelected: (_) => setState(() { playlistMode = false; archiveMode = false; })),
-        if (!tv) ChoiceChip(label: const Text('Open-license films'), selected: archiveMode, onSelected: (_) => setState(() { playlistMode = false; archiveMode = true; })),
+        ChoiceChip(label: const Text('Internet Archive • Open films'), selected: archiveMode, onSelected: (_) => setState(() { playlistMode = false; archiveMode = true; })),
         TextButton(onPressed: () => openWebSources(), child: const Text('Web sources')),
       ]),
       Expanded(child: archiveMode && !tv ? ArchiveCatalog(query: search, mobile: mobile) : playlistMode ? vodPage(mobile, tv) : originalCatalogPage(mobile, tv)),
