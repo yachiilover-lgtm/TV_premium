@@ -8,6 +8,7 @@ on:
       - feature/v6-epg-foundation
       - feature/open-license-vod
       - feature/music-audius-player
+      - feature/archive-catalog-tv
   pull_request:
     branches:
       - main
